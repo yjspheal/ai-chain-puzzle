@@ -1,0 +1,9 @@
+# Raw GenRank API responses stay local (about 14 MB, re-fetched by scripts/fetch_data.py all).
+# The processed snapshot that the site uses is committed under data/ and docs/data/.
+raw/
+
+# local verification output
+.verify_local/
+__pycache__/
+*.pyc
+.DS_Store
