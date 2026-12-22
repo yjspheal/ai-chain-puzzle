@@ -90,6 +90,11 @@ def num(n):
     return format(int(n), ",")
 
 
+def pub_fact_body(text):
+    """Display wording: GenRank 분야를 회사의 사업 분류(업종)처럼 부르지 않는다."""
+    return str(text).replace("업종을", "산업 분야를").replace("업종", "산업 분야")
+
+
 # ---------------------------------------------------------------------------
 # shared layout
 # ---------------------------------------------------------------------------
@@ -252,7 +257,7 @@ def fact_card(fact, idx):
         '<div class="fact-head"><span class="fact-kicker">사실 ' + str(idx + 1).zfill(2) + '</span>'
         '<span class="fact-headline">' + esc(fact["headline"]) + '</span></div>'
         '<h2 class="fact-title">' + esc(fact["title"]) + '</h2>'
-        '<p class="fact-body">' + esc(fact["body"].replace("업종을", "산업 분야를").replace("업종", "산업 분야")) + '</p>'
+        '<p class="fact-body">' + esc(pub_fact_body(fact["body"])) + '</p>'
         + ('<dl class="fact-stats">' + stats + '</dl>' if stats else '') +
         groups +
         '<ul class="fact-evidence">' + ev + '</ul>'
@@ -877,8 +882,12 @@ def main():
     # assets & data
     for name in os.listdir(os.path.join(SITE, "assets")):
         shutil.copy(os.path.join(SITE, "assets", name), os.path.join(DOCS, "assets", name))
-    for name in ("graph.json", "evidence.json", "puzzles.json", "facts.json", "meta.json"):
+    for name in ("graph.json", "evidence.json", "puzzles.json", "meta.json"):
         shutil.copy(os.path.join(DATA, name), os.path.join(DOCS, "data", name))
+    facts_pub = json.loads(json.dumps(facts, ensure_ascii=False))
+    for f in facts_pub.get("facts", []):
+        f["body"] = pub_fact_body(f["body"])
+    write("data/facts.json", json.dumps(facts_pub, ensure_ascii=False, separators=(",", ":")) + "\n")
     TUTORIAL = build_tutorial_data(graph, evidence, puzzles)
     if TUTORIAL:
         write("data/tutorial.json", json.dumps(TUTORIAL, ensure_ascii=False, indent=1) + "\n")
