@@ -95,6 +95,26 @@ def pub_fact_body(text):
     return str(text).replace("업종을", "산업 분야를").replace("업종", "산업 분야")
 
 
+# short field tags for choice tiles (2-6 chars); kept in sync with app.js CAT_SHORT
+CAT_SHORT = {
+    "학습 및 스킬 개발": "학습", "한국 영화": "영화", "모바일 게임": "모바일 게임", "PC 게임": "PC 게임",
+    "K-Pop": "K-Pop", "K-드라마": "K-드라마", "웹툰": "웹툰", "유튜브 채널": "유튜브",
+    "온라인 커뮤니티": "커뮤니티", "호텔 및 숙박": "호텔", "관광 명소": "관광", "보드게임 및 퍼즐": "보드게임",
+    "스킨케어": "스킨케어", "오디오 및 헤드폰": "오디오", "컴퓨터 및 노트북": "컴퓨터", "스마트폰 및 태블릿": "스마트폰",
+    "핸드백 및 지갑": "지갑", "신발 및 스니커즈": "신발", "맥주": "맥주", "커피": "커피",
+    "아이스크림 및 빙과": "아이스크림", "라면 및 간편식": "라면", "스낵 및 과자": "스낵", "비타민 및 영양제": "영양제",
+    "대형 가전": "가전", "커피머신": "커피머신", "가구": "가구", "청소기 및 로봇청소기": "청소기",
+    "강아지 사료 및 간식": "반려견", "캠핑 및 등산 장비": "캠핑", "전기차": "전기차", "은행 및 뱅킹": "은행",
+    "신용카드": "신용카드", "보험": "보험", "투자 및 증권": "증권", "헬스장": "헬스장", "치과": "치과",
+    "외식 프랜차이즈": "외식", "항공사": "항공사", "AI 어시스턴트 및 챗봇": "AI 챗봇", "AI 이미지 생성기": "AI 이미지",
+    "쇼핑 앱 및 오픈마켓": "쇼핑", "음악 스트리밍 앱": "음악", "영상 스트리밍 앱": "영상", "소셜 미디어 플랫폼": "소셜",
+}
+
+
+def short_cat_name(name):
+    return CAT_SHORT.get(name, name)
+
+
 # ---------------------------------------------------------------------------
 # shared layout
 # ---------------------------------------------------------------------------
@@ -133,13 +153,14 @@ def head(title, desc, canonical_path, base, jsonld=None):
 
 
 def header(base, current):
-    items = [("index.html", "오늘의 퍼즐", "home"),
-             ("puzzles/index.html", "퍼즐 목록", "puzzles"),
-             ("facts/index.html", "그래프에서 찾은 사실", "facts"),
-             ("about/index.html", "소개", "about")]
+    items = [("index.html", "오늘의 퍼즐", "오늘", "home"),
+             ("puzzles/index.html", "퍼즐 목록", "목록", "puzzles"),
+             ("facts/index.html", "그래프에서 찾은 사실", "사실", "facts"),
+             ("about/index.html", "소개", "소개", "about")]
     nav = "".join(
-        '<a href="' + base + href + '"' + (' aria-current="page"' if key == current else '') + '>' + label + '</a>'
-        for href, label, key in items)
+        '<a href="' + base + href + '"' + (' aria-current="page"' if key == current else '') + '>'
+        '<span class="nl">' + label + '</span><span class="ns">' + short + '</span></a>'
+        for href, label, short, key in items)
     return (
         '<header class="site-header">\n<div class="wrap header-inner">\n'
         '<a class="brand" href="' + base + 'index.html" aria-label="AI 꼬리물기 홈">'
@@ -181,38 +202,26 @@ def page(*, base, page_key, puzzle_id, title, desc, canonical_path, body, jsonld
 # ---------------------------------------------------------------------------
 # blocks
 # ---------------------------------------------------------------------------
-def endpoints_html(pz, cats):
-    mode = "오늘의 퍼즐" if pz.get("_today") else ("퍼즐 " + pz["id"])
+def game_top_html(pz):
     max_moves = pz["steps"] + 2
     return (
-        '<div class="endpoints">'
-        '<div class="endpoint start"><span class="ep-label">출발</span>'
-        '<strong class="ep-name">' + esc(pz["start_name"]) + '</strong>'
-        '<span class="ep-cat">' + esc(cats[pz["start_cat"]][1]) + '</span></div>'
-        '<div class="ep-arrow" aria-hidden="true">→</div>'
-        '<div class="endpoint end"><span class="ep-label">목표</span>'
-        '<strong class="ep-name">' + esc(pz["end_name"]) + '</strong>'
-        '<span class="ep-cat">' + esc(cats[pz["end_cat"]][1]) + '</span></div>'
-        '<div class="ep-meta"><span class="ep-steps">남은 이동 ' + str(max_moves) + '칸</span>'
-        '<span class="ep-usage">현재 0 / 최대 ' + str(max_moves) + '칸</span>'
-        '<span class="ep-optimal">최단 ' + str(pz["steps"]) + '칸</span>'
-        '<span class="ep-mode">' + esc(mode) + '</span></div>'
+        '<div class="game-top">'
+        '<h1 class="game-h1" id="hero-title"><span class="gt-word">' + esc(pz["start_name"]) + '</span>'
+        '<span class="gt-arrow" aria-hidden="true">→</span>'
+        '<span class="gt-word gt-end">' + esc(pz["end_name"]) + '</span></h1>'
+        '<div class="gt-meta"><span class="ep-steps" id="ep-progress">남은 ' + str(max_moves) + '칸</span>'
+        '<span class="ep-optimal" id="ep-optimal">최단 ' + str(pz["steps"]) + '칸</span></div>'
         '</div>'
     )
 
 
 def static_game_html(pz, cats):
     return (
-        '<section id="game" class="game" aria-live="polite">\n'
+        '<section id="game" class="game play-board" aria-live="polite">\n'
         '<div class="game-static">\n'
-        + endpoints_html(pz, cats) +
+        + game_top_html(pz) +
         '\n<div class="game-loading"><span class="spinner" aria-hidden="true"></span>'
         '<p>퍼즐 데이터를 불러오는 중입니다…</p>'
-        '<p class="board-guide">지금 단어에 실제로 연결된 이웃만 보여 줍니다. 누르면 한 칸 이동하고 두 단어의 관계 카드가 표시됩니다 (AI 답변에 함께 언급 또는 같은 출처 사이트 인용). 이동 횟수는 최단 ' + str(pz["steps"]) + '칸 + 2칸 = ' + str(pz["steps"] + 2) + '칸까지입니다.</p>'
-        '<p class="board-note">참고: AI가 실제로 한 답변에 함께 언급한 단어를 연결해서, 예상 밖의 분야로 이어질 수 있어요.</p>'
-        '<p class="hero-sub">AI 6곳의 답변에서 실제로 이어진 이웃을 눌러 '
-        + esc(pz["start_name"]) + '에서 ' + esc(pz["end_name"]) + '까지 최단 '
-        + str(pz["steps"]) + '칸으로 건너가는 퍼즐입니다.</p>'
         '<noscript><p>이 퍼즐은 자바스크립트로 동작합니다. 브라우저에서 자바스크립트를 허용해 주세요.</p></noscript>'
         '</div>\n</div>\n</section>'
     )
@@ -413,8 +422,9 @@ def tutorial_modal_html(tut, page_key):
         if c not in cats_in_options:
             cats_in_options.append(c)
     opts = "".join(
-        '<button type="button" class="tut-opt" data-tut-node="' + str(i) + '" data-tut-cat="' + esc(nodes[str(i)]["cat"]) + '"><span>' + esc(nodes[str(i)]["name"]) + '</span>'
-        '<span class="tut-cat">' + esc(nodes[str(i)]["cat"]) + '</span></button>'
+        '<button type="button" class="tut-opt" data-tut-node="' + str(i) + '" data-tut-cat="' + esc(nodes[str(i)]["cat"]) + '">'
+        '<span class="tut-name">' + esc(nodes[str(i)]["name"]) + '</span>'
+        '<span class="tut-cat">' + esc(short_cat_name(nodes[str(i)]["cat"])) + '</span></button>'
         for i in opt_ids)
     data_json = json.dumps(tut, ensure_ascii=False).replace("</", "<\\/")
     cta = "오늘의 퍼즐 시작하기" if page_key == "home" else "퍼즐 시작하기"
@@ -423,16 +433,11 @@ def tutorial_modal_html(tut, page_key):
         '<div class="tut-card" role="dialog" aria-modal="true" aria-labelledby="tut-title" tabindex="-1">\n'
         '<h2 class="tut-title" id="tut-title">놀이 방법</h2>\n'
         '<ol class="tut-rules">\n'
-        '<li>출발 단어에서 목표 단어까지, 지금 단어와 실제로 연결된 이웃만 눌러 한 칸씩 이동합니다.</li>\n'
-        '<li>이동 횟수는 최단 거리 + 2칸까지입니다. 다 쓰면 그 자리에서 멈추고, 뒤로가기 (한 칸)는 남은 이동 1칸을 돌려줍니다.</li>\n'
-        '<li>이웃을 누르면 두 단어의 관계 카드가 바로 뜹니다. AI 답변에 함께 언급됐거나 같은 출처 사이트를 인용한 연결만 보여 줍니다.</li>\n'
+        '<li>지금 단어와 실제로 연결된 이웃만 누를 수 있고, 한 번 누르면 한 칸 이동합니다. 이동 횟수는 최단 + 2칸까지입니다.</li>\n'
+        '<li>AI 답변에 함께 언급된 단어를 따라가는 퍼즐이라, 예상 밖의 분야로도 이어져요.</li>\n'
         '</ol>\n'
-        '<p class="tut-note">참고: AI가 실제로 한 답변에 함께 언급한 단어를 연결해서, 예상 밖의 분야로 이어질 수 있어요.</p>\n'
         '<div class="tut-try">\n'
         '<p class="tut-try-title">' + esc(s["name"]) + '와 실제로 연결된 이웃 ' + str(len(opt_ids)) + '개 누르기</p>\n'
-        '<p class="tut-try-q">' + esc(", ".join(cats_in_options)) + ' 질문의 단어가 모두 ' + esc(s["name"]) + '와 실제로 이어져 있습니다.</p>\n'
-        # real evidence for the fixed 이케아 tutorial: the '가성비 좋은 아이스크림은?' answer mentions 이케아's 700원 soft cone next to 월드콘
-        '<p class="tut-example">예: 700원 소프트 콘 덕분에 가구 브랜드 이케아가 아이스크림 질문 답변에 월드콘과 함께 나왔어요.</p>\n'
         '<div class="tut-endpoints">'
         '<span class="tut-ep"><span class="ep-label">출발</span><strong>' + esc(s["name"]) + '</strong></span>'
         '<span class="tut-arrow" aria-hidden="true">→</span>'
@@ -459,7 +464,7 @@ def tutorial_modal_html(tut, page_key):
 def tutorial_open_button_html():
     if not TUTORIAL:
         return ""
-    return ('<button type="button" class="btn tut-open" data-action="open-tutorial" '
+    return ('<button type="button" class="tut-open" data-action="open-tutorial" '
             'aria-haspopup="dialog" aria-controls="tutorial">놀이 방법</button>\n')
 
 
@@ -471,16 +476,12 @@ def build_home(graph, puzzles, facts, meta):
 
     hero = (
         '<main class="wrap main">\n'
-        '<section class="hero">\n'
-        '<div class="hero-top">\n'
-        '<p class="eyebrow"><span id="hero-eyebrow-label">오늘의 퍼즐</span><span class="dot">/</span>'
+        '<div class="topline">\n'
+        '<p class="eyebrow"><span id="hero-eyebrow-label">오늘의 퍼즐</span>'
+        '<span class="eyebrow-sep">/</span>'
         '<span class="eyebrow-date" id="today-date">' + BUILD_DATE_KO + '</span></p>\n'
         + tutorial_open_button_html() +
         '</div>\n'
-        '<h1 class="hero-title" id="hero-title">' + esc(today["start_name"]) + '에서 ' + esc(today["end_name"]) + '까지</h1>\n'
-        '<p class="hero-sub" id="hero-sub">AI가 한 답변에서 함께 언급한 단어로 목표까지 건너가세요. 이동 횟수는 최단 + 2칸까지입니다.</p>\n'
-        '<p class="hero-stats" id="hero-stats" hidden></p>\n'
-        '</section>\n'
         + static_game_html(today, cats) + '\n'
     )
 
@@ -498,7 +499,7 @@ def build_home(graph, puzzles, facts, meta):
         '<div class="section-head"><h2>퍼즐 ' + str(len(plist)) + '개</h2>'
         '<a href="puzzles/index.html">퍼즐 목록 페이지 →</a></div>\n'
         '<div class="puzzle-grid">' + cards + '</div>\n'
-        '<p class="hero-sub" style="margin-top:14px;font-size:14px;color:var(--muted)">'
+        '<p class="section-note" style="margin-top:14px;font-size:14px;color:var(--muted)">'
         '퍼즐을 다 풀면 결과 화면에서 <strong>임의의 두 단어 이어 보기</strong>로 아무 단어나 골라 이어 볼 수도 있습니다.</p>\n'
         '</section>\n'
     )
@@ -534,18 +535,11 @@ def build_puzzle_page(graph, puzzles, facts, meta, pz, idx):
             + WEEK_LABEL + " (" + WEEK_START + "), 출처 GenRank.com.")
     body = (
         '<main class="wrap main">\n'
-        '<nav class="crumbs" aria-label="위치"><a href="' + base + 'index.html">오늘의 퍼즐</a><span class="sep">/</span>'
-        '<a href="' + base + 'puzzles/index.html">퍼즐 목록</a><span class="sep">/</span><span>퍼즐 ' + pz["id"] + '</span></nav>\n'
-        '<section class="hero">\n'
-        '<div class="hero-top">\n'
-        '<p class="eyebrow">퍼즐 ' + pz["id"] + ' / 최단 ' + str(pz["steps"]) + '칸</p>\n'
+        '<div class="topline">\n'
+        '<p class="eyebrow"><span id="hero-eyebrow-label">퍼즐 ' + pz["id"] + '</span>'
+        '<span class="eyebrow-date" id="today-date"></span></p>\n'
         + tutorial_open_button_html() +
         '</div>\n'
-        '<h1 class="hero-title" id="hero-title">' + esc(pz["start_name"]) + ' → ' + esc(pz["end_name"]) + '</h1>\n'
-        '<p class="hero-sub" id="hero-sub">AI 6곳의 답변에서 실제로 이어진 이웃을 눌러 ' + esc(pz["start_name"])
-        + '에서 ' + esc(pz["end_name"]) + '까지 최단 '
-        + str(pz["steps"]) + '칸으로 건너가는 퍼즐입니다. 이동 횟수는 최단 ' + str(pz["steps"]) + '칸 + 2칸 = ' + str(pz["steps"] + 2) + '칸까지입니다.</p>\n'
-        '</section>\n'
         + static_game_html(pz, cats) + '\n'
         '<section class="section prose">\n'
         '<h2>이 퍼즐에 쓰인 데이터</h2>\n'
@@ -560,10 +554,10 @@ def build_puzzle_page(graph, puzzles, facts, meta, pz, idx):
         '</ul>\n'
         '<h2>노는 법</h2>\n'
         '<ol>'
-        '<li>출발 단어에서 시작해, 지금 단어와 실제로 연결된 이웃 중 하나를 눌러 한 칸씩 이동합니다. 목록에 없는 단어는 누를 수 없습니다.</li>'
-        '<li>이동 횟수는 최단 거리 + 2칸까지입니다. 다 쓰고 목표에 닿지 못하면 그 자리에서 멈춥니다. 뒤로가기 (한 칸)는 이동 횟수 1을 돌려주고, 다시 시작은 언제든 누를 수 있습니다.</li>'
-        '<li>두 단어가 같은 AI 답변에서 함께 언급됐거나, 두 답변이 같은 출처 사이트를 인용했으면 연결로 인정합니다. 이웃을 누르면 두 단어의 관계(AI 답변에 함께 언급 / 같은 출처 사이트 인용)와 AI 답변 원문을 관계 카드로 바로 보여 줍니다.</li>'
-        '<li>목표에 닿으면 칸마다 같은 관계 카드와 GenRank 링크(브랜드, 질문 분야, 질문 원문)를 함께 보여 줍니다. 막히면 힌트를 한 번 쓸 수 있고, 포기하고 정답 보기도 있습니다.</li>'
+        '<li>출발 단어에서 시작해, 매 턴 지금 단어와 실제로 연결된 진짜 이웃 중 6~8개를 보여 줍니다. 그중 하나를 눌러 한 칸씩 이동하고, 목록에 없는 단어는 누를 수 없습니다.</li>'
+        '<li>이동 횟수는 최단 거리 + 2칸까지입니다. 다 쓰고 목표에 닿지 못하면 그 자리에서 멈춥니다. 뒤로는 이동 횟수 1을 돌려주고, 다시 시작은 언제든 누를 수 있습니다.</li>'
+        '<li>두 단어가 같은 AI 답변에서 함께 언급됐거나, 두 답변이 같은 출처 사이트를 인용했으면 연결로 인정합니다. 이웃을 누르면 두 단어의 관계와 질문, 인용 원문을 관계 카드로 보여 주고, 출처 링크 보기를 열면 GenRank 브랜드, 질문 분야, 질문 원문 링크와 측정 주가 모두 나옵니다.</li>'
+        '<li>목표에 닿으면 칸마다 같은 관계 카드를 함께 보여 줍니다. 막히면 힌트를 한 번 쓸 수 있고, 포기하고 정답 보기도 있습니다.</li>'
         '</ol>\n'
         '<p>규칙과 데이터 구조, 필터 기준은 <a href="' + base + 'about/index.html">소개 페이지</a>에 정리했습니다.</p>\n'
         '</section>\n'
@@ -659,8 +653,9 @@ def build_about_page(graph, puzzles, facts, meta):
         '<section class="section prose">\n'
         '<h2>오늘의 퍼즐</h2>\n'
         '<p>매일 00:00 KST에 출발 단어와 목표 단어가 바뀝니다. 두 단어는 서로 이름이 오른 분야가 겹치지 않는 곳에서 고르고, '
-        '최단 2~4칸으로 이어집니다. 위키백과 게임처럼, 지금 단어와 실제로 연결된 이웃만 보여 주고 그중에서 최소 칸수로 목표에 닿으면 됩니다. '
-        '이동 횟수는 최단 거리 + 2칸까지이고, 다 쓰면 그 자리에서 멈춥니다. 뒤로가기 (한 칸)는 이동 횟수 1을 돌려줍니다.</p>\n'
+        '최단 2~4칸으로 이어집니다. 위키백과 게임처럼, 매 턴 지금 단어와 실제로 연결된 이웃 중 6~8개만 보여 주고 그중에서 최소 칸수로 목표에 닿으면 됩니다. '
+        '목표가 바로 이웃이면 목표를, 아니면 최단 경로로 이어지는 이웃을 반드시 넣고, 나머지는 질문 분야가 최대한 겹치지 않게 골라 섞습니다. '
+        '이동 횟수는 최단 거리 + 2칸까지이고, 다 쓰면 그 자리에서 멈춥니다. 뒤로는 이동 횟수 1을 돌려줍니다.</p>\n'
         '<h2>연결 규칙</h2>\n'
         '<ul>'
         '<li><strong>같은 AI 답변에서 함께 언급</strong>: 한 질문의 한 모델 답변에 두 이름이 모두 나오면 연결입니다.</li>'
@@ -669,7 +664,8 @@ def build_about_page(graph, puzzles, facts, meta):
         '</ul>\n'
         '<p>관계 카드에는 두 가지 배지가 붙습니다. <code>AI 답변에 함께 언급</code>은 한 질문의 한 AI 답변에 두 이름이 같이 나왔다는 뜻이고, '
         '<code>같은 출처 사이트 인용 (도메인)</code>은 서로 다른 두 답변이 같은 출처 페이지를 인용했다는 뜻입니다. '
-        '카드 하단의 <code>GenRank 질문 분야</code>는 그 이름이 나온 GenRank 질문의 분류이며, 회사가 실제로 하는 사업 분류가 아닙니다. '
+        '관계 카드에는 두 단어, 관계 배지, 질문과 인용 원문만 먼저 보이고, <code>출처 링크 보기</code>를 열면 <code>GenRank 브랜드</code>, <code>GenRank 질문 분야</code>, <code>GenRank 질문</code> 링크와 측정 주가 나옵니다. '
+        '<code>GenRank 질문 분야</code>는 그 이름이 나온 GenRank 질문의 분류이며, 회사가 실제로 하는 사업 분류가 아닙니다. '
         '참고: AI가 실제로 한 답변에 함께 언급한 단어를 연결해서, 예상 밖의 분야로 이어질 수 있어요.</p>\n'
         '<p>두 규칙으로 만든 그래프에서 너비 우선 탐색(BFS)으로 최단 경로를 계산합니다. 화면에 "최단 N칸"이라고 적힌 숫자가 이 최단 거리이고, '
         '이웃을 누르면 그 연결을 만든 답변, 질문, 출처가 관계 카드로 바로 표시되며(AI 답변에 함께 언급 / 같은 출처 사이트 인용, AI 답변 원문의 두 단어 하이라이트), 목표에 닿으면 칸마다 GenRank 브랜드, 질문 분야, 질문 링크와 함께 정리합니다. '

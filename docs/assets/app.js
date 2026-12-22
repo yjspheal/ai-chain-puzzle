@@ -12,7 +12,7 @@
   var PAGE_PUZZLE = document.body.getAttribute('data-puzzle') || '';
 
   var STORE_KEY = 'acp.v1.records';
-  var TUT_KEY = 'acp.v3.tutorial';
+  var TUT_KEY = 'acp.v5.tutorial';
   var DAY_MS = 86400000;
   var DAY0 = Math.floor(Date.UTC(2026, 11, 22) / DAY_MS); // 2026-12-22 KST
 
@@ -119,10 +119,127 @@
     }
     return dist;
   }
+  // ---------- deterministic 6-8 choices with field diversity ----------
+  var MAX_CHOICES = 8;
+  function hashSeed(str) {
+    var h = 2166136261;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+  function mulberry32(a) {
+    a = a | 0;
+    return function () {
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function seededShuffle(arr, seedStr) {
+    var rnd = mulberry32(hashSeed(seedStr));
+    var out = arr.slice();
+    for (var i = out.length - 1; i > 0; i--) {
+      var j = Math.floor(rnd() * (i + 1));
+      var tmp = out[i]; out[i] = out[j]; out[j] = tmp;
+    }
+    return out;
+  }
+  function cmpName(a, b) { return a < b ? -1 : (a > b ? 1 : 0); }
+  function strengthOf(a, b) {
+    var ev = edgeEv(a, b);
+    if (!ev) return 0;
+    return (ev[0] ? ev[0].length : 0) + (ev[1] ? ev[1].length : 0);
+  }
+  function pzSeed(P) {
+    if (!P) return 'x';
+    if (P.free) return 'free:' + P.start + '-' + P.end;
+    return P.id || 'x';
+  }
+  // the field this neighbor brings to the turn: a field other than cur's own if it has one
+  function repCat(curCat, n) {
+    var cs = M.nodes[n].cats || [];
+    for (var i = 0; i < cs.length; i++) { if (cs[i] !== curCat) return cs[i]; }
+    return M.nodes[n].cat;
+  }
+  function isBridge(curCat, n) {
+    var cs = M.nodes[n].cats || [];
+    for (var i = 0; i < cs.length; i++) { if (cs[i] !== curCat) return true; }
+    return false;
+  }
+  function selectNeighbors(cur, P, path, distEnd) {
+    var inPath = {};
+    (path || []).forEach(function (x) { inPath[x] = true; });
+    var pool = M.adj[cur].filter(function (n) { return !inPath[n]; });
+    if (!pool.length) return [];
+    var end = P.end;
+    var chosen = [];
+    function add(n) { if (chosen.indexOf(n) === -1) chosen.push(n); }
+    // 1) mandatory: goal if directly adjacent, else up to 2 real shortest-path neighbors
+    if (pool.indexOf(end) !== -1) {
+      add(end);
+    } else {
+      var curD = distEnd[cur];
+      var sl = pool.filter(function (n) { return distEnd[n] === curD - 1; });
+      sl.sort(function (a, b) {
+        return (strengthOf(cur, b) - strengthOf(cur, a)) || (M.nodes[b].mentions - M.nodes[a].mentions) ||
+          cmpName(M.nodes[a].name, M.nodes[b].name);
+      });
+      sl.slice(0, 2).forEach(add);
+    }
+    // 2) diversity-first fill: round-robin over fields (max 1 each, then 2, ...), bridges first
+    var curCat = M.nodes[cur].cat;
+    var rest = pool.filter(function (n) { return chosen.indexOf(n) === -1; });
+    rest.sort(function (a, b) {
+      var ba = isBridge(curCat, a) ? 0 : 1, bb = isBridge(curCat, b) ? 0 : 1;
+      if (ba !== bb) return ba - bb;
+      var ds = strengthOf(cur, b) - strengthOf(cur, a);
+      if (ds) return ds;
+      var dm = M.nodes[b].mentions - M.nodes[a].mentions;
+      if (dm) return dm;
+      return cmpName(M.nodes[a].name, M.nodes[b].name);
+    });
+    var counts = {};
+    chosen.forEach(function (n) { var rc = repCat(curCat, n); counts[rc] = (counts[rc] || 0) + 1; });
+    var remaining = rest.slice();
+    var cap = 1;
+    while (chosen.length < MAX_CHOICES && remaining.length) {
+      var next = [];
+      for (var i = 0; i < remaining.length && chosen.length < MAX_CHOICES; i++) {
+        var n = remaining[i];
+        var rc = repCat(curCat, n);
+        if ((counts[rc] || 0) < cap) { add(n); counts[rc] = (counts[rc] || 0) + 1; }
+        else next.push(n);
+      }
+      remaining = next;
+      cap++;
+    }
+    // 3) fair board: same seed for every visit of (puzzle, node), never always in slot 0
+    return seededShuffle(chosen, pzSeed(P) + ':' + cur);
+  }
   function eUrl(node) { return GENRANK + '/e/' + encodeURIComponent(node.slug || node.name); }
   function qUrl(q) { return GENRANK + '/q/' + encodeURIComponent(q[0]); }
   function catName(idx) { return M.cats[idx] ? M.cats[idx][1] : ''; }
   function catUrl(idx) { return GENRANK + '/c/' + encodeURIComponent(M.cats[idx][0]); }
+
+  // short field tags for choice tiles (2-6 chars); kept in sync with build_site.py CAT_SHORT
+  var CAT_SHORT = {
+    '학습 및 스킬 개발': '학습', '한국 영화': '영화', '모바일 게임': '모바일 게임', 'PC 게임': 'PC 게임',
+    'K-Pop': 'K-Pop', 'K-드라마': 'K-드라마', '웹툰': '웹툰', '유튜브 채널': '유튜브',
+    '온라인 커뮤니티': '커뮤니티', '호텔 및 숙박': '호텔', '관광 명소': '관광', '보드게임 및 퍼즐': '보드게임',
+    '스킨케어': '스킨케어', '오디오 및 헤드폰': '오디오', '컴퓨터 및 노트북': '컴퓨터', '스마트폰 및 태블릿': '스마트폰',
+    '핸드백 및 지갑': '지갑', '신발 및 스니커즈': '신발', '맥주': '맥주', '커피': '커피',
+    '아이스크림 및 빙과': '아이스크림', '라면 및 간편식': '라면', '스낵 및 과자': '스낵', '비타민 및 영양제': '영양제',
+    '대형 가전': '가전', '커피머신': '커피머신', '가구': '가구', '청소기 및 로봇청소기': '청소기',
+    '강아지 사료 및 간식': '반려견', '캠핑 및 등산 장비': '캠핑', '전기차': '전기차', '은행 및 뱅킹': '은행',
+    '신용카드': '신용카드', '보험': '보험', '투자 및 증권': '증권', '헬스장': '헬스장', '치과': '치과',
+    '외식 프랜차이즈': '외식', '항공사': '항공사', 'AI 어시스턴트 및 챗봇': 'AI 챗봇', 'AI 이미지 생성기': 'AI 이미지',
+    '쇼핑 앱 및 오픈마켓': '쇼핑', '음악 스트리밍 앱': '음악', '영상 스트리밍 앱': '영상', '소셜 미디어 플랫폼': '소셜'
+  };
+  function shortCatName(name) { return CAT_SHORT[name] || name; }
+  function shortCat(idx) { return shortCatName(catName(idx)); }
 
   // ---------- localStorage records ----------
   function loadRecords() {
@@ -175,24 +292,18 @@
     return list[idx];
   }
 
-  // ---------- hero update ----------
+  // ---------- hero update (topline label only; start→goal lives in the game bar) ----------
   function setHero(mode, P) {
-    var t = $('#hero-title'), sub = $('#hero-sub'), eb = $('#hero-eyebrow-label'), dt = $('#today-date');
+    var eb = $('#hero-eyebrow-label'), dt = $('#today-date');
     if (mode === 'daily' && P) {
       if (eb) eb.textContent = '오늘의 퍼즐';
       if (dt) dt.textContent = todayLabel();
-      if (t) t.textContent = P.start_name + '에서 ' + P.end_name + '까지';
-      if (sub) sub.textContent = 'AI가 한 답변에서 함께 언급한 단어로 목표까지 건너가세요. 이동 횟수는 최단 + 2칸까지입니다.';
     } else if (mode === 'puzzle' && P) {
-      if (eb) eb.textContent = '퍼즐 ' + P.id + ' / 최단 ' + P.steps + '칸';
+      if (eb) eb.textContent = '퍼즐 ' + P.id;
       if (dt) dt.textContent = '';
-      if (t) t.textContent = P.start_name + ' → ' + P.end_name;
-      if (sub) sub.textContent = 'AI 6곳의 답변에서 실제로 이어진 이웃을 눌러 ' + P.start_name + '에서 ' + P.end_name + '까지 최단 ' + P.steps + '칸으로 건너갑니다. 이동 횟수는 최단 ' + P.steps + '칸 + 2칸 = ' + (P.steps + 2) + '칸까지입니다.';
     } else if (mode === 'free' && P) {
       if (eb) eb.textContent = '자유 모드';
       if (dt) dt.textContent = '직접 고른 두 단어';
-      if (t) t.textContent = P.start_name + '에서 ' + P.end_name + '까지';
-      if (sub) sub.textContent = '임의로 고른 두 단어를 이어 보는 자유 모드입니다. 최단 ' + P.steps + '칸 / 최대 ' + (P.steps + 2) + '칸입니다.';
     }
   }
 
@@ -214,22 +325,20 @@
 
   function endpointsHTML(P, curSteps, opts) {
     opts = opts || {};
-    var mode = P.free ? '자유 모드' : (P.id === (CORE && dailyPuzzle(CORE.puzzles) || {}).id ? '오늘의 퍼즐' : '퍼즐 ' + P.id);
     var maxMoves = maxMovesOf(P);
     var used = (typeof curSteps === 'number') ? curSteps : 0;
     var remaining = Math.max(0, maxMoves - used);
-    var warn = !opts.noWarn && remaining <= 2;
+    var warn = !opts.final && !opts.noWarn && remaining <= 2;
     var wc = warn ? ' is-warn' : '';
-    return '<div class="endpoints' + wc + '">' +
-      '<div class="endpoint start"><span class="ep-label">출발</span><strong class="ep-name">' + esc(P.start_name) + '</strong><span class="ep-cat">' + esc(catName(P.start_cat)) + '</span></div>' +
-      '<div class="ep-arrow" aria-hidden="true">→</div>' +
-      '<div class="endpoint end"><span class="ep-label">목표</span><strong class="ep-name">' + esc(P.end_name) + '</strong><span class="ep-cat">' + esc(catName(P.end_cat)) + '</span></div>' +
-      '<div class="ep-meta">' +
-      '<span class="ep-steps' + wc + '" id="ep-progress">남은 이동 ' + remaining + '칸</span>' +
-      '<span class="ep-usage' + wc + '" id="ep-usage">현재 ' + used + ' / 최대 ' + maxMoves + '칸</span>' +
+    var badge = opts.final ? (opts.finalText || '도착') : ('남은 ' + remaining + '칸');
+    return '<div class="game-top">' +
+      '<h1 class="game-h1" id="hero-title"><span class="gt-word">' + esc(P.start_name) + '</span>' +
+      '<span class="gt-arrow" aria-hidden="true">→</span>' +
+      '<span class="gt-word gt-end">' + esc(P.end_name) + '</span></h1>' +
+      '<div class="gt-meta">' +
+      '<span class="ep-steps' + wc + '" id="ep-progress">' + badge + '</span>' +
       '<span class="ep-optimal" id="ep-optimal">최단 ' + P.steps + '칸</span>' +
-      '<span class="ep-mode">' + esc(mode) + '</span></div>' +
-      '</div>';
+      '</div></div>';
   }
 
   function pathbarHTML(P, path) {
@@ -240,7 +349,7 @@
       out.push('<span class="' + cls + '">' + (i === 0 ? '' : '<span class="pno">' + i + '</span>') + esc(n.name) + '</span>');
       out.push('<span class="parrow" aria-hidden="true">→</span>');
     }
-    out.push('<span class="pchip is-end">목표 / ' + esc(P.end_name) + '</span>');
+    out.push('<span class="pchip is-end">' + esc(P.end_name) + '</span>');
     return '<div class="pathbar" aria-label="지금까지 이은 경로">' + out.join('') + '</div>';
   }
 
@@ -328,6 +437,22 @@
     return out.join('');
   }
 
+  // keep both highlighted names visible inside the 2-line quote box: trim around the first mention
+  function excerptQuote(text, names) {
+    text = String(text || '');
+    if (text.length <= 130) return text;
+    var low = text.toLowerCase(), idx = -1;
+    (names || []).forEach(function (nm) {
+      if (!nm) return;
+      var i = low.indexOf(String(nm).toLowerCase());
+      if (i >= 0 && (idx < 0 || i < idx)) idx = i;
+    });
+    if (idx < 0) return text.slice(0, 130) + '…';
+    var start = Math.max(0, idx - 22);
+    var end = Math.min(text.length, start + 130);
+    return (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
+  }
+
   function relLinksHTML(d) {
     var brands = (d.brand_links || []).map(function (x) {
       return '<a class="rel-pill" href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.name) + '</a>';
@@ -366,29 +491,31 @@
     var mainA = null;
     for (var i = 0; i < Ar.length; i++) { if (Ar[i].quote) { mainA = Ar[i]; break; } }
     if (!mainA && Ar.length) mainA = Ar[0];
+    var extra = [];
 
     if (mainA) {
       out.push('<p class="rel-meta"><a class="rel-q" href="' + esc(mainA.qu) + '" target="_blank" rel="noopener">' + esc(mainA.q) + '</a>' +
         '<span class="rel-model">' + esc(mainA.model) + '</span></p>');
       if (mainA.quote) {
-        out.push('<blockquote class="rel-quote">' + highlightQuote(mainA.quote, [d.a.name, d.b.name]) + '</blockquote>');
+        out.push('<blockquote class="rel-quote">' + highlightQuote(excerptQuote(mainA.quote, [d.a.name, d.b.name]), [d.a.name, d.b.name]) + '</blockquote>');
       } else {
-        out.push('<p class="rel-note">이 답변에서 두 이름이 함께 언급되었습니다. 질문 원문에서 전체 답변을 확인할 수 있습니다.</p>');
+        out.push('<p class="rel-note">이 답변에서 두 이름이 함께 언급됐어요.</p>');
       }
       Ar.forEach(function (r) {
         if (r === mainA) return;
-        out.push('<p class="rel-meta rel-meta-extra"><span class="rel-tag">AI 답변에 함께 언급</span>' +
+        extra.push('<p class="rel-meta rel-meta-extra"><span class="rel-tag">AI 답변에 함께 언급</span>' +
           '<a class="rel-q" href="' + esc(r.qu) + '" target="_blank" rel="noopener">' + esc(r.q) + '</a>' +
           '<span class="rel-model">' + esc(r.model) + '</span></p>');
-        if (r.quote) out.push('<blockquote class="rel-quote rel-quote-extra">' + highlightQuote(r.quote, [d.a.name, d.b.name]) + '</blockquote>');
+        if (r.quote) extra.push('<blockquote class="rel-quote rel-quote-extra">' + highlightQuote(r.quote, [d.a.name, d.b.name]) + '</blockquote>');
       });
     } else if (Br.length) {
       out.push('<p class="rel-meta"><a class="rel-q" href="' + esc(Br[0].q1u) + '" target="_blank" rel="noopener">' + esc(Br[0].q1) + '</a>' +
         '<a class="rel-domain" href="' + esc(Br[0].url) + '" target="_blank" rel="noopener nofollow">' + esc(Br[0].domain) + '</a></p>');
+      out.push('<p class="rel-note">두 답변이 같은 출처 사이트를 인용했어요.</p>');
     }
 
     Br.forEach(function (b) {
-      out.push('<div class="rel-src">' +
+      extra.push('<div class="rel-src">' +
         '<div class="rel-src-head"><span class="rel-tag">같은 출처 사이트 인용</span>' +
         '<a class="rel-domain" href="' + esc(b.url) + '" target="_blank" rel="noopener nofollow">' + esc(b.domain) + '</a></div>' +
         '<div class="rel-cmp">' +
@@ -400,7 +527,7 @@
     });
 
     if (!Ar.length && !Br.length) out.push('<p class="rel-note">근거 기록을 찾지 못했습니다.</p>');
-    out.push(relLinksHTML(d));
+    out.push('<details class="rel-src-details"><summary>출처 링크 보기</summary>' + extra.join('') + relLinksHTML(d) + '</details>');
     return out.join('');
   }
 
@@ -424,90 +551,26 @@
     return '<div class="steps">' + out.join('') + '</div>';
   }
 
-  // ---------- neighbor list ----------
-  function kindLabel(mask) {
-    var a = mask & 1, b = mask & 2;
-    if (a && b) return 'AI 답변에 함께, 같은 출처';
-    if (a) return 'AI 답변에 함께';
-    if (b) return '같은 출처 사이트';
-    return '';
+  // ---------- fixed 6-8 choice tiles (no search, no filters, no 더 보기) ----------
+  function choicesFor(cur) {
+    return selectNeighbors(cur, S.P, S.path, S.distEnd);
   }
-  function neighborList(cur) {
-    var inPath = {};
-    S.path.forEach(function (x) { inPath[x] = true; });
-    var out = [];
-    M.adj[cur].forEach(function (n) {
-      if (inPath[n]) return;
-      var ev = edgeEv(cur, n);
-      var count = ev ? ((ev[0] || []).length + (ev[1] || []).length) : 0;
-      out.push({
-        node: n, name: M.nodes[n].name, cat: catName(M.nodes[n].cat), mask: edgeKind(cur, n),
-        count: count, mentions: M.nodes[n].mentions, target: n === S.P.end
-      });
-    });
-    return out;
-  }
-  function filteredNeighbors(cur) {
-    var nv = S.nv;
-    var list = neighborList(cur);
-    if (nv.kind === 'a') list = list.filter(function (x) { return x.mask & 1; });
-    if (nv.kind === 'b') list = list.filter(function (x) { return x.mask & 2; });
-    var q = norm(nv.q);
-    if (q) list = list.filter(function (x) { return norm(x.name).indexOf(q) !== -1; });
-    if (nv.sort === 'name') {
-      list.sort(function (a, b) { return a.name.localeCompare(b.name, 'ko'); });
-    } else {
-      list.sort(function (a, b) {
-        if (a.target !== b.target) return a.target ? -1 : 1;
-        if (b.count !== a.count) return b.count - a.count;
-        if (b.mentions !== a.mentions) return b.mentions - a.mentions;
-        return a.name.localeCompare(b.name, 'ko');
-      });
-    }
-    return list;
+  function neighborTileHTML(n, cur, disabled) {
+    var nd = M.nodes[n];
+    var curCat = (cur != null && M.nodes[cur]) ? M.nodes[cur].cat : nd.cat;
+    var cls = 'neighbor' + (n === S.P.end ? ' is-target' : '');
+    var dis = disabled ? ' disabled aria-disabled="true"' : '';
+    var act = disabled ? '' : ' data-action="pick"';
+    return '<button type="button" class="' + cls + '"' + act + ' data-node="' + n + '" data-name="' + esc(nd.name) + '"' + dis + '>' +
+      '<span class="nb-name">' + esc(nd.name) + '</span>' +
+      '<span class="nb-tag">' + esc(shortCat(repCat(curCat, n))) + '</span></button>';
   }
   function renderNvList() {
     if (!S || S.status !== 'playing') return;
     var cur = S.path[S.path.length - 1];
-    var list = filteredNeighbors(cur);
-    var nv = S.nv;
-    var limit = nv.expanded ? list.length : 12;
-    var shown = list.slice(0, limit);
-    var items = shown.map(function (x) {
-      var cls = 'neighbor' + (x.target ? ' is-target' : '');
-      return '<button type="button" class="' + cls + '" data-action="pick" data-node="' + x.node + '" data-name="' + esc(x.name) + '" data-kind="' + x.mask + '" data-strength="' + x.count + '">' +
-        '<span class="nb-name">' + esc(x.name) + '</span>' +
-        '<span class="nb-meta"><span class="nb-cat">' + (x.target ? '목표' : esc(x.cat)) + '</span>' +
-        '<span class="nb-kind">' + (x.count ? esc(kindLabel(x.mask)) + ' ' + x.count : '') + '</span></span></button>';
-    });
-    if (!shown.length) items.push('<div class="neighbors-empty">조건에 맞는 이웃이 없습니다. 검색어나 연결 유형을 바꿔 보세요.</div>');
-    var inPath = {};
-    S.path.forEach(function (x) { inPath[x] = true; });
-    M.adj[cur].forEach(function (n) {
-      if (!inPath[n]) return;
-      items.push('<button type="button" class="neighbor" disabled><span class="nb-name">' + esc(M.nodes[n].name) + '</span><span class="nb-meta"><span class="nb-cat">지나온 단어</span></span></button>');
-    });
+    var list = choicesFor(cur);
     var box = $('#neighbors');
-    if (box) box.innerHTML = items.join('');
-    var more = $('#nv-more-wrap');
-    if (more) {
-      more.innerHTML = list.length > 12
-        ? '<button type="button" class="btn btn-sm nv-more" data-action="nv-more">' + (nv.expanded ? '접기' : '더 보기 (' + (list.length - 12) + '개)') + '</button>'
-        : '';
-    }
-  }
-  function updateNvControls() {
-    if (!S || S.status !== 'playing') return;
-    var cur = S.path[S.path.length - 1];
-    var all = neighborList(cur).length;
-    var count = filteredNeighbors(cur).length;
-    var c = $('#tools-count');
-    if (c) c.textContent = (norm(S.nv.q) || S.nv.kind !== 'all') ? ('이웃 ' + count + '개 / 전체 ' + all + '개') : ('연결된 이웃 ' + all + '개');
-    $$('.nv-kind').forEach(function (b) {
-      b.setAttribute('aria-pressed', b.getAttribute('data-kind') === S.nv.kind ? 'true' : 'false');
-    });
-    var sb = $('#nv-sort');
-    if (sb) sb.textContent = S.nv.sort === 'name' ? '가나다순' : '연결 강도순';
+    if (box) box.innerHTML = list.map(function (n) { return neighborTileHTML(n, cur, false); }).join('');
   }
 
   function hintBoxHTML() {
@@ -528,68 +591,35 @@
 
   function playingHTML() {
     var P = S.P, path = S.path;
-    var cur = path[path.length - 1];
-    var cn = M.nodes[cur];
-
     var canUndo = path.length > 1;
-    var nv = S.nv;
     return endpointsHTML(P, path.length - 1) + pathbarHTML(P, path) +
       '<div class="board">' +
-      '<div class="board-head">' +
-      '<div class="board-now"><span class="board-label">지금</span><strong>' + esc(cn.name) + '</strong>' +
-      '<span class="board-cat">' + esc(catName(cn.cat)) + (cn.rank ? ' / 이 분야 ' + cn.rank + '위' : '') + ' / AI 답변 ' + cn.mentions + '개에서 언급</span></div>' +
-      '<div class="board-actions">' +
-      '<button type="button" class="btn btn-quiet btn-sm" data-action="undo"' + (canUndo ? '' : ' disabled') + ' aria-label="한 칸 되돌리기">뒤로가기 (한 칸)</button>' +
-      '<button type="button" class="btn btn-sm" data-action="restart">다시 시작</button>' +
-      '<button type="button" class="btn btn-sm" data-action="hint"' + (S.hintUsed ? ' disabled' : '') + '>' + (S.hintUsed ? '힌트 사용함' : '힌트 1회') + '</button>' +
-      '<button type="button" class="btn btn-quiet btn-sm" data-action="giveup">포기하고 정답 보기</button>' +
-      '</div></div>' +
       hintBoxHTML() + lastEvHTML() +
-      '<p class="board-guide">지금 단어에 실제로 연결된 이웃만 보여 줍니다. 누르면 한 칸 이동하고 두 단어의 관계 카드가 표시됩니다. 이동 횟수는 최단 + 2칸까지입니다.</p>' +
-      '<p class="board-note">참고: AI가 실제로 한 답변에 함께 언급한 단어를 연결해서, 예상 밖의 분야로 이어질 수 있어요.</p>' +
-      '<div class="tools">' +
-      '<label class="search"><span class="search-label">이웃 찾기</span><input type="search" id="nb-search" value="' + esc(nv.q) + '" placeholder="이름으로 빨리 찾기" autocomplete="off" aria-label="이웃 이름으로 찾기"></label>' +
-      '<span class="tools-count" id="tools-count"></span>' +
-      '</div>' +
-      '<div class="nv-filters">' +
-      '<div class="nv-seg" role="group" aria-label="연결 유형">' +
-      '<button type="button" class="nv-kind" data-action="nv-kind" data-kind="all" aria-pressed="' + (nv.kind === 'all') + '">전체</button>' +
-      '<button type="button" class="nv-kind" data-action="nv-kind" data-kind="a" aria-pressed="' + (nv.kind === 'a') + '">AI 답변에 함께</button>' +
-      '<button type="button" class="nv-kind" data-action="nv-kind" data-kind="b" aria-pressed="' + (nv.kind === 'b') + '">같은 출처 사이트</button>' +
-      '</div>' +
-      '<button type="button" class="btn btn-sm nv-sort" id="nv-sort" data-action="nv-sort">' + (nv.sort === 'name' ? '가나다순' : '연결 강도순') + '</button>' +
+      '<div class="board-controls">' +
+      '<button type="button" class="link-btn" data-action="undo"' + (canUndo ? '' : ' disabled') + ' aria-label="한 칸 되돌리기">← 뒤로</button>' +
+      '<button type="button" class="link-btn" data-action="restart">다시 시작</button>' +
+      '<button type="button" class="link-btn" data-action="hint"' + (S.hintUsed ? ' disabled' : '') + '>' + (S.hintUsed ? '힌트 사용함' : '힌트') + '</button>' +
+      '<button type="button" class="link-btn link-giveup" data-action="giveup">포기하고 정답 보기</button>' +
       '</div>' +
       '<div class="neighbors" id="neighbors"></div>' +
-      '<div class="nv-more-wrap" id="nv-more-wrap"></div>' +
       '</div>';
   }
 
   function gameOverHTML() {
     var P = S.P, path = S.path;
     var cur = path[path.length - 1];
-    var cn = M.nodes[cur];
-    var locked = neighborList(cur).slice(0, 12).map(function (x) {
-      return '<button type="button" class="neighbor" disabled aria-disabled="true">' +
-        '<span class="nb-name">' + esc(x.name) + '</span>' +
-        '<span class="nb-meta"><span class="nb-cat">' + (x.target ? '목표' : esc(x.cat)) + '</span>' +
-        '<span class="nb-kind">' + esc(kindLabel(x.mask)) + '</span></span></button>';
-    }).join('');
+    var locked = choicesFor(cur).map(function (n) { return neighborTileHTML(n, cur, true); }).join('');
     return endpointsHTML(P, path.length - 1) + pathbarHTML(P, path) +
       '<div class="board">' +
-      '<div class="board-head">' +
-      '<div class="board-now"><span class="board-label">지금</span><strong>' + esc(cn.name) + '</strong>' +
-      '<span class="board-cat">' + esc(catName(cn.cat)) + (cn.rank ? ' / 이 분야 ' + cn.rank + '위' : '') + ' / AI 답변 ' + cn.mentions + '개에서 언급</span></div>' +
-      '</div>' +
       '<div class="gameover" id="gameover" role="alert">' +
       '<span class="gameover-kicker">이동 횟수 소진</span>' +
       '<h3 class="gameover-title">아쉽지만 이동 횟수를 다 썼어요</h3>' +
-      '<p class="gameover-sub">남은 이동 0칸입니다. 최단 ' + P.steps + '칸 경로를 다시 떠올려 보거나, 최단 경로를 확인해 보세요.</p>' +
+      '<p class="gameover-sub">최단 ' + P.steps + '칸 경로를 다시 떠올려 보거나, 최단 경로를 확인해 보세요.</p>' +
       '<div class="gameover-actions">' +
       '<button type="button" class="btn btn-primary" data-action="restart">다시 도전하기</button>' +
       '<button type="button" class="btn" data-action="show-optimal">최단 경로 보기</button>' +
       '</div></div>' +
       lastEvHTML() +
-      '<p class="board-guide">이동 횟수를 다 써서 이웃 버튼이 잠겼습니다. 다시 도전하기를 누르면 출발 단어로 돌아갑니다.</p>' +
       '<div class="neighbors neighbors-locked" aria-disabled="true">' + locked + '</div>' +
       '</div>';
   }
@@ -665,7 +695,7 @@
       '<a class="btn btn-quiet" href="' + BASE + 'puzzles/index.html">퍼즐 목록</a>' +
       '</div>';
 
-    return endpointsHTML(P, path.length - 1, { noWarn: won }) + '<div class="result">' + head + evNote + mainSteps + alt +
+    return endpointsHTML(P, path.length - 1, { final: true, finalText: won ? '도착' : '정답' }) + '<div class="result">' + head + evNote + mainSteps + alt +
       '<div class="copy-text" id="copy-text">' + esc(resultText()) + '</div>' + actions + '</div>';
   }
 
@@ -675,7 +705,6 @@
     if (S.status === 'playing') {
       el.innerHTML = playingHTML();
       renderNvList();
-      updateNvControls();
     } else if (S.status === 'over') {
       el.innerHTML = gameOverHTML();
     } else {
@@ -701,8 +730,6 @@
     if (M.adj[cur].indexOf(n) === -1) return; // only real neighbors of the current node
     if (remainingMoves() <= 0) return;
     S.path.push(n);
-    S.nv.q = '';
-    S.nv.expanded = false;
     if (n === S.P.end) {
       S.status = 'won';
       saveWin(S.P, S.path.length - 1);
@@ -721,8 +748,6 @@
   function undo() {
     if (S.status !== 'playing' || S.path.length <= 1) return;
     S.path.pop();
-    S.nv.q = '';
-    S.nv.expanded = false;
     renderGame();
   }
   function restartGame() {
@@ -731,8 +756,6 @@
     S.status = 'playing';
     S.hintUsed = false;
     S.hint = null;
-    S.nv.q = '';
-    S.nv.expanded = false;
     renderGame();
   }
   function showOptimal() {
@@ -950,8 +973,7 @@
   function startGame(P, mode) {
     S = {
       P: P, path: [P.start], hintUsed: false, hint: null, status: 'playing',
-      distEnd: bfsFrom(P.end), mode: mode,
-      nv: { q: '', kind: 'all', sort: 'strength', expanded: false }
+      distEnd: bfsFrom(P.end), mode: mode
     };
     if (!P.path) {
       P.path = greedyPathToEnd(P.start, P.end, S.distEnd);
@@ -1033,20 +1055,20 @@
         var nd = nodes[String(id)];
         var isGoal = id === goal;
         return '<button type="button" class="tut-opt' + (isGoal ? ' is-target' : '') + '" data-tut-node="' + id + '" data-tut-cat="' + esc(nd.cat) + '">' +
-          '<span>' + esc(nd.name) + '</span><span class="tut-cat">' + (isGoal ? '목표' : esc(nd.cat)) + '</span></button>';
+          '<span class="tut-name">' + esc(nd.name) + '</span><span class="tut-cat">' + (isGoal ? '목표' : esc(shortCatName(nd.cat))) + '</span></button>';
       }).join('');
     }
     if (backBtn) backBtn.hidden = TUTS.path.length <= 1;
     if (msg) {
       if (cur === TUTD.start) {
         var opts = TUTD.adj[String(TUTD.start)] || [];
-        msg.textContent = nodes[String(TUTD.start)].name + '와 실제로 연결된 이웃 ' + opts.length + '개입니다. 하나를 눌러 관계 카드를 보세요.';
+        msg.textContent = '이웃 ' + opts.length + '개 중 하나를 눌러 관계를 확인해 보세요.';
       } else if (cur === goal) {
         msg.textContent = '';
       } else if ((TUTD.adj[String(cur)] || []).indexOf(goal) !== -1) {
         msg.textContent = '목표 ' + nodes[String(goal)].name + '가 바로 이웃입니다. 눌러서 도착해 보세요.';
       } else {
-        msg.textContent = '실제로 연결된 이웃이라 여기로도 이동합니다. 튜토리얼은 2칸까지 체험하니 뒤로가기로 돌아가 다른 이웃을 눌러 보세요.';
+        msg.textContent = '실제로 이어지는 이웃이에요. 뒤로를 눌러 다른 이웃도 눌러 보세요.';
       }
     }
   }
@@ -1138,20 +1160,6 @@
     } else if (act === 'undo') { undo(); }
     else if (act === 'hint') { hint(); }
     else if (act === 'giveup') { giveup(); }
-    else if (act === 'nv-kind') {
-      S.nv.kind = t.getAttribute('data-kind') || 'all';
-      S.nv.expanded = false;
-      renderNvList(); updateNvControls();
-    }
-    else if (act === 'nv-sort') {
-      S.nv.sort = S.nv.sort === 'name' ? 'strength' : 'name';
-      S.nv.expanded = false;
-      renderNvList(); updateNvControls();
-    }
-    else if (act === 'nv-more') {
-      S.nv.expanded = !S.nv.expanded;
-      renderNvList();
-    }
     else if (act === 'restart') { restartGame(); }
     else if (act === 'show-optimal') { showOptimal(); }
     else if (act === 'next') {
@@ -1169,21 +1177,11 @@
     else if (act === 'fp-random') { randomFreePair(); }
   });
 
-  document.addEventListener('input', function (e) {
-    if (e.target && e.target.id === 'nb-search') {
-      if (!S || S.status !== 'playing') return;
-      S.nv.q = e.target.value;
-      S.nv.expanded = false;
-      renderNvList();
-      updateNvControls();
-    }
-  });
-
   // ---------- init ----------
   function initGame() {
     var el = $('#game');
     if (!el) return;
-    el.innerHTML = loadingHTML();
+    if (!el.querySelector('.game-loading')) el.innerHTML = loadingHTML();
     loadCore().then(function (core) {
       M = buildModel(core.graph);
       var puzzles = core.puzzles;
