@@ -613,7 +613,7 @@ def best_path(adj, nodes, noise_set, src, dst, dist_from_dst):
 # Order = daily rotation order starting 2026-12-22. Each pair is re-verified by BFS
 # below; any pair that no longer qualifies is replaced by the automatic selector.
 CURATED_PAIRS = [
-    ("맘스터치", "LG전자"),                 # 1  외식 프랜차이즈 -> 대형 가전 (4)
+    ("하나은행", "DB손해보험"),              # 1  은행 및 뱅킹 -> 보험 (4)
     ("Häagen-Dazs", "삼성화재"),            # 2  아이스크림 및 빙과 -> 보험 (3)
     ("신한 SOL트래블 체크", "전북은행"),     # 3  신용카드 -> 은행 및 뱅킹 (3)
     ("스타벅스", "로보락"),                  # 4  커피 -> 청소기 및 로봇청소기 (4)

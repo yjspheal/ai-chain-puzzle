@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Playwright verification for AI 꼬리물기 v5 (minimal single-screen UI, fixed 6-8 diverse choices).
+"""Playwright verification for AI 꼬리물기 v6 (minimal single-screen UI, fixed 6-8 diverse choices,
+clean quote excerpts with 원문 전체 보기 modal, spoiler-safe field tags).
 
 Usage:
   python3 scripts/verify_site.py <base_url> <out_dir>
@@ -8,21 +9,26 @@ Checks:
   - BFS validation + simulated play on all 18 puzzles with the deterministic choice rule:
       goal if adjacent, else 1-2 real shortest-path neighbors, then diversity round-robin fill,
       seeded shuffle by (puzzleId, node); every puzzle is solvable in exactly its 최단 steps.
+  - field tag plan: tags shown only when the board is mixed; hidden when 6+ tiles share one tag
+    or a singleton tag sits on a shortest-path (answer) neighbor; audited spoiler turns reported
   - no search box / filter row / 더 보기 button anywhere; exactly 6-8 choice tiles per turn
-  - tile = word name + one short field tag only; real graph edges; mandatory shortest option present
-  - first visit tutorial (acp.v5.tutorial): 2 rules, 6 이케아 neighbors (2x3), compact relation card
-    with "출처 링크 보기" <details> closed by default, badges / highlights verified against snapshot
+  - tile = word name (+ one short field tag when the board allows); real graph edges; mandatory shortest option present
+  - relation card quote: no line-clamp / overflow clipping, clean excerpt + 원문 전체 보기 button;
+    modal shows the full evidence snippet in large text with scroll area and GenRank brand/category/question links + 측정 주,
+    closes by 닫기 button / Escape / backdrop, opens by quote tap or keyboard
+  - first visit tutorial (acp.v6.tutorial): 2 rules with bold/accent key points, 6 이케아 neighbors (2x3),
+    compact relation card with "출처 링크 보기" <details> closed by default, quote modal works above tutorial
   - main game: "남은 N칸" badge + amber warning at <=2, top half relation card, details toggle opens
     all GenRank links + measurement week, undo / restart / hint / give up / free mode
   - game over at 0 moves, locked tiles, 다시 도전하기 / 최단 경로 보기
   - all 18 puzzle pages driven turn by turn in the real UI: shown choice order equals the deterministic
-    model and following a dist-1 tile reaches the goal in 최단 steps
+    model, tag visibility matches the tag plan, following a dist-1 tile reaches the goal in 최단 steps
   - desktop 1280x800 and mobile 390x844: no horizontal overflow, all choices visible without scroll,
     mobile relation card bottom <= 420px after one hop, 8 choice tiles fully visible on first screen
   - no console / page errors, no failed requests, internal links 200, no middle dot (·) in UI copy,
-    no "업종" anywhere in generated HTML/JS/CSS, "출처 링크 보기" links are well-formed GenRank e/c/q links
-  - screenshots: desktop_play_start.png, desktop_play_hop.png, mobile_play_start.png,
-    mobile_play_hop.png, desktop_tutorial.png (+ extras)
+    no "업종" anywhere in generated HTML/JS/CSS, no "최단 + 2칸" awkward wording, "출처 링크 보기" links are well-formed GenRank e/c/q links
+  - screenshots: desktop_play_start.png, desktop_play_hop.png, desktop_quote_expanded.png, mobile_play_start.png,
+    mobile_play_hop.png, mobile_quote_expanded.png, mobile_tutorial.png, desktop_tutorial.png (+ extras)
 """
 import json
 import os
@@ -39,7 +45,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
 GENRANK = "https://www.genrank.com/ko-kr"
 WEEK_TEXT = "2026-52주 (2026-12-20)"
-TUT_KEY = "acp.v5.tutorial"
+TUT_KEY = "acp.v6.tutorial"
 MAX_CHOICES = 8
 
 CAT_SHORT = {
@@ -221,11 +227,47 @@ def make_selector(graph, evidence):
     return select, adj, kindmap, nodes
 
 
+def tag_plan(cur, chosen, dist_end, nodes):
+    """Exact Python copy of app.js tagPlan(cur, chosen, distEnd).
+    Returns (tag_cat_idx_per_choice, show_tags). Tags are hidden when 6+ tiles share one tag or
+    when a singleton tag belongs to a shortest-path (dist-1) neighbor — otherwise the tag would
+    point straight at the answer."""
+    cur_cat = nodes[cur][2]
+    tags = []
+    for x in chosen:
+        rc = None
+        for c in nodes[x][3]:
+            if c != cur_cat:
+                rc = c
+                break
+        if rc is None:
+            rc = nodes[x][2]
+        tags.append(rc)
+    cnt = {}
+    for t in tags:
+        cnt[t] = cnt.get(t, 0) + 1
+    top = max(cnt.values()) if cnt else 0
+    dc = dist_end[cur] if dist_end else -1
+    singleton_answer = False
+    if dist_end:
+        for i, x in enumerate(chosen):
+            if cnt[tags[i]] == 1 and dist_end[x] == dc - 1:
+                singleton_answer = True
+                break
+    show = not (top >= 6 or singleton_answer)
+    return tags, show, cnt, singleton_answer
+
+
 def simulate_all(puzzles, graph, evidence, select, adj, nodes):
-    """BFS validity + deterministic-choice playability + diversity stats for all 18 puzzles."""
+    """BFS validity + deterministic-choice playability + diversity/tag-spoiler stats for all 18 puzzles."""
     results = []
     slot_positions = []
     all_ok = True
+    spoiler_turns = []
+    lone_answer_turns = []
+    hidden_turns = []
+    shown_turns = 0
+    total_turns = 0
     for pz in puzzles["puzzles"]:
         s, t = pz["start"], pz["end"]
         dist = bfs(adj, t)
@@ -252,21 +294,34 @@ def simulate_all(puzzles, graph, evidence, select, adj, nodes):
                 break
             if dist[cur] > 1:
                 slot_positions.append(ch.index(dec[0]))
-            cur_cat = nodes[cur][2]
-            cats = []
-            for x in ch:
-                rc = None
-                for c in nodes[x][3]:
-                    if c != cur_cat:
-                        rc = c
-                        break
-                if rc is None:
-                    rc = nodes[x][2]
-                cats.append(rc)
+            tags, show_tags, cnt, singleton_answer = tag_plan(cur, ch, dist, nodes)
+            total_turns += 1
+            if show_tags:
+                shown_turns += 1
+            else:
+                hidden_turns.append({"id": pz["id"], "cur_name": nodes[cur][0],
+                                     "top_tag_count": max(cnt.values()),
+                                     "tag_counts": {graph["cats"][k][1]: v for k, v in cnt.items()},
+                                     "singleton_answer": singleton_answer})
+            top_tag, top_n = max(cnt.items(), key=lambda kv: kv[1])
+            # the exact pattern from the bug report: 7 tiles share one tag and the only
+            # shortest-path answer carries a different tag on its own
+            if (top_n == len(ch) - 1 and len(cnt) == 2 and singleton_answer
+                    and not (t in adj[cur])):
+                ans_tags = [tags[i] for i, x in enumerate(ch) if dist[x] == dist[cur] - 1]
+                if all(cnt[a] == 1 for a in ans_tags):
+                    lone_answer_turns.append({"id": pz["id"], "cur_name": nodes[cur][0],
+                                              "tag_counts": {graph["cats"][k][1]: v for k, v in cnt.items()},
+                                              "choices": [nodes[x][0] for x in ch]})
+            if not show_tags:
+                spoiler_turns.append({"id": pz["id"], "cur_name": nodes[cur][0], "top_tag_count": top_n,
+                                      "tag_counts": {graph["cats"][k][1]: v for k, v in cnt.items()},
+                                      "singleton_answer": singleton_answer, "action": "tags hidden"})
             turns.append({
                 "cur": cur, "cur_name": nodes[cur][0], "count": len(ch),
-                "choices": [nodes[x][0] for x in ch], "fields": [short_cat(graph["cats"][c][1]) for c in cats],
-                "distinct_fields": len(set(cats)), "max_per_field": max(cats.count(c) for c in set(cats)),
+                "choices": [nodes[x][0] for x in ch], "fields": [short_cat(graph["cats"][c][1]) for c in tags],
+                "distinct_fields": len(set(tags)), "max_per_field": max(cnt.values()),
+                "tags_shown": show_tags, "tag_counts": {graph["cats"][k][1]: v for k, v in cnt.items()},
                 "mandatory_ok": mandatory, "all_real_edges": real,
             })
             cur = dec[0]
@@ -303,6 +358,17 @@ def simulate_all(puzzles, graph, evidence, select, adj, nodes):
         "max_same_field": max(maxpf) if maxpf else 0,
         "shortest_answer_slot_positions": {str(i): slot_positions.count(i) for i in sorted(set(slot_positions))},
         "not_always_first": any(p != 0 for p in slot_positions),
+        "tag_audit": {
+            "turns_total": total_turns,
+            "shown_turns": shown_turns,
+            "hidden_turns": len(hidden_turns),
+            "hidden_turns_list": hidden_turns,
+            "spoiler_turns_fixed": spoiler_turns,
+            "lone_answer_tag_turns": lone_answer_turns,
+            "lone_answer_tag_turn_count": len(lone_answer_turns),
+            "spoiler_tag_turn_count": len(spoiler_turns),
+            "start_board_p01": results[0]["turns"][0] if results and results[0]["turns"] else None,
+        },
     }
 
 
@@ -352,6 +418,13 @@ def main():
     check(cs["all_ok"] and cs["count"] == 18, "simulation: all 18 puzzles solvable in 최단 steps")
     check(cs["choice_counts_6_to_8"], "simulation: every turn shows 6-8 choices", [cs["choice_count_min"], cs["choice_count_max"]])
     check(cs["not_always_first"], "simulation: shortest answer not always slot 0", cs["shortest_answer_slot_positions"])
+    ta = cs["tag_audit"]
+    check(ta["lone_answer_tag_turn_count"] >= 1, "simulation: audited turns where 7 tiles share one tag and the only shortest answer is the lone different tag",
+          ta["lone_answer_tag_turns"])
+    check(all(tn["max_per_field"] <= 5 for r in cs["puzzles"] for tn in r["turns"] if tn["tags_shown"]),
+          "simulation: tags shown only on mixed boards (max 5 per field)")
+    check(all((tn["singleton_answer"] or tn["top_tag_count"] >= 6) for tn in ta["hidden_turns_list"]),
+          "simulation: every hidden tag row was a spoiler board (6+ same tag or singleton-tag answer)", len(ta["hidden_turns_list"]))
 
     def attach(page, tag):
         page.on("console", lambda m: report["console_errors"].append({"tag": tag, "type": m.type, "text": m.text}) if m.type == "error" else None)
@@ -472,6 +545,68 @@ def main():
     def details_hrefs(page, sel):
         return page.evaluate("(sel) => [...document.querySelectorAll(sel + ' details a')].map(a => a.href)", sel)
 
+    def quote_info(page, sel):
+        return page.evaluate("""(sel) => {
+            const c = document.querySelector(sel); if (!c) return null;
+            const q = c.querySelector('.rel-quote'); if (!q) return null;
+            const cs = getComputedStyle(q);
+            const btn = c.querySelector('.rel-quote-open');
+            return {
+                text: q.textContent, len: q.textContent.length,
+                lineClamp: cs.getPropertyValue('-webkit-line-clamp') || cs.webkitLineClamp || 'none',
+                overflow: cs.overflow + '/' + cs.overflowY,
+                scrollH: q.scrollHeight, clientH: q.clientHeight,
+                clipped: q.scrollHeight > q.clientHeight + 1 || cs.overflow === 'hidden' || cs.overflowY === 'hidden',
+                lineHeight: parseFloat(cs.lineHeight), fontSize: parseFloat(cs.fontSize), padBottom: parseFloat(cs.paddingBottom),
+                lines: Math.round((q.getBoundingClientRect().height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)) / parseFloat(cs.lineHeight)),
+                btnText: btn ? btn.textContent.trim() : '', btnVisible: btn ? btn.getBoundingClientRect().height > 0 : false,
+                marks: [...q.querySelectorAll('mark.rel-mark')].map(m => m.textContent)
+            };
+        }""", sel)
+
+    def all_step_quotes(page):
+        return page.evaluate("""() => [...document.querySelectorAll('.step-card .rel-quote')].map(q => {
+            const cs = getComputedStyle(q);
+            return { main: q.hasAttribute('data-quote-id'), clipped: q.scrollHeight > q.clientHeight + 1 || cs.overflow === 'hidden' || cs.overflowY === 'hidden',
+                clamp: cs.getPropertyValue('-webkit-line-clamp') || 'none', len: q.textContent.length,
+                btn: (q.parentElement.querySelector('.rel-quote-open') || {}).textContent || '', lines: Math.round(q.getBoundingClientRect().height / parseFloat(cs.lineHeight)) };
+        })""")
+
+    def modal_info(page):
+        return page.evaluate("""() => {
+            const ov = document.getElementById('quote-modal');
+            if (!ov || ov.hidden) return { open: false, hidden: true };
+            const card = ov.querySelector('.quote-card');
+            const full = ov.querySelector('.quote-full');
+            const cs = getComputedStyle(full);
+            const sc = getComputedStyle(ov.querySelector('.quote-scroll'));
+            const cr = card.getBoundingClientRect();
+            const links = [...ov.querySelectorAll('a')].map(a => a.getAttribute('href') || '');
+            return {
+                open: true, visible: cr.height > 0,
+                fullText: full.textContent, fullLen: full.textContent.length,
+                fontSize: parseFloat(cs.fontSize), lineHeightRatio: Math.round((parseFloat(cs.lineHeight) / parseFloat(cs.fontSize)) * 100) / 100,
+                marks: [...full.querySelectorAll('mark.rel-mark')].map(m => m.textContent),
+                scrollOverflowY: sc.overflowY, scrollMaxH: sc.maxHeight, scrollH: full.parentElement.scrollHeight, scrollClientH: full.parentElement.clientHeight,
+                cardTop: Math.round(cr.top), cardBottom: Math.round(cr.bottom), vh: innerHeight, vw: innerWidth,
+                fitsW: cr.left >= -0.5 && cr.right <= innerWidth + 0.5, fitsH: cr.height <= innerHeight + 0.5,
+                links: { e: links.filter(h => h.includes('/ko-kr/e/')).length, c: links.filter(h => h.includes('/ko-kr/c/')).length, q: links.filter(h => h.includes('/ko-kr/q/')).length },
+                week: ov.innerText.includes('2026-52주 (2026-12-20)'),
+                kicker: (ov.querySelector('.quote-kicker') || {}).textContent || '',
+                closeBtn: !!ov.querySelector('[data-action="close-quote"]'),
+                words: [...ov.querySelectorAll('.quote-pair .rel-word')].map(w => w.textContent.trim()),
+                scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth, z: getComputedStyle(ov).zIndex
+            };
+        }""")
+
+    def expected_main_quote(a_idx, b_idx):
+        ev = evidence["e"].get("%d-%d" % (min(a_idx, b_idx), max(a_idx, b_idx))) or [[], []]
+        for r in ev[0][:2]:
+            si = r[2]
+            if 0 <= si < len(evidence["snippets"]) and evidence["snippets"][si]:
+                return evidence["snippets"][si]
+        return ""
+
     def tut_fit(page):
         return page.evaluate("""() => {
             const ov = document.querySelector('#tutorial'); if (!ov) return null;
@@ -507,8 +642,8 @@ def main():
         time.sleep(0.35)
         t = report["tutorial"]
         t["desktop_first_visit_visible"] = page.locator("#tutorial").is_visible()
-        t["desktop_flag_before"] = page.evaluate("() => localStorage.getItem('acp.v5.tutorial')")
-        t["desktop_old_flag_before"] = page.evaluate("() => localStorage.getItem('acp.v3.tutorial')")
+        t["desktop_flag_before"] = page.evaluate("() => localStorage.getItem('acp.v6.tutorial')")
+        t["desktop_old_flag_before"] = page.evaluate("() => localStorage.getItem('acp.v5.tutorial')")
         t["desktop_title"] = page.inner_text("#tut-title")
         t["desktop_rules"] = page.locator("#tutorial .tut-rules li").all_inner_texts()
         t["desktop_rule_count"] = len(t["desktop_rules"])
@@ -544,6 +679,24 @@ def main():
               "tutorial relation card has collapsed 출처 링크 보기", t["sim_card"])
         check(t["sim_card"]["visibleLinksDefault"] == 0, "tutorial card default hides source links", t["sim_card"]["visibleLinksDefault"])
         check(len(t["sim_card"]["words"]) == 2 and len(t["sim_card"]["marks"]) >= 1, "tutorial card shows 2 words + highlighted quote", t["sim_card"]["marks"])
+        t["sim_quote"] = quote_info(page, "#tut-ev")
+        tq = t["sim_quote"]
+        check(tq is not None and tq["lineClamp"] == "none" and "hidden" not in tq["overflow"] and not tq["clipped"],
+              "tutorial quote is not clipped (no line-clamp / overflow hidden)", tq)
+        check(tq["btnVisible"] and tq["btnText"] == "원문 전체 보기" and tq["lines"] <= 3, "tutorial quote excerpt + 원문 전체 보기 button", tq)
+        page.click("#tut-ev .rel-quote-open")
+        page.wait_for_selector("#quote-modal:not([hidden])", timeout=3000)
+        time.sleep(0.2)
+        tm = modal_info(page)
+        t["tut_modal"] = {k: v for k, v in tm.items() if k != "fullText"}
+        check(tm["open"] and tm["fontSize"] >= 16 and tm["lineHeightRatio"] >= 1.6, "tutorial opens full quote modal in large text", [tm["fontSize"], tm["lineHeightRatio"]])
+        check(tm["links"]["e"] == 2 and tm["links"]["c"] >= 1 and tm["links"]["q"] >= 1 and tm["week"] and len(tm["marks"]) >= 1,
+              "tutorial quote modal has GenRank links + 측정 주 + highlights", tm["links"])
+        t["tut_modal_above_tutorial"] = tm["z"] == "80"
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#quote-modal", state="hidden", timeout=3000)
+        t["tut_open_after_modal_escape"] = page.locator("#tutorial").is_visible()
+        check(t["tut_modal_above_tutorial"] and t["tut_open_after_modal_escape"], "quote modal sits above tutorial and Escape closes only the modal")
         open_details(page, "#tut-ev")
         t["sim_card_open"] = card_info(page, "#tut-ev")
         check(t["sim_card_open"]["detailsOpen"] is True and t["sim_card_open"]["visibleLinksDefault"] > 0,
@@ -592,8 +745,8 @@ def main():
         page.locator('#tutorial [data-tut="start"]').click()
         page.wait_for_selector("#tutorial", state="hidden", timeout=3000)
         t["closed_by_start"] = page.locator("#tutorial").is_hidden()
-        t["flag_after"] = page.evaluate("() => localStorage.getItem('acp.v5.tutorial')")
-        check(t["flag_after"] == "1", "acp.v5.tutorial flag set to 1", t["flag_after"])
+        t["flag_after"] = page.evaluate("() => localStorage.getItem('acp.v6.tutorial')")
+        check(t["flag_after"] == "1", "acp.v6.tutorial flag set to 1", t["flag_after"])
         page.reload(wait_until="networkidle")
         wait_game(page)
         time.sleep(0.25)
@@ -623,11 +776,19 @@ def main():
                    t["hidden_after_reload"], t["closed_by_escape"], t["closed_by_backdrop"], t["closed_by_skip"]]),
               "tutorial desktop basics")
         check(not any(t["desktop_has_removed_copy"].values()), "tutorial removed long copy", t["desktop_has_removed_copy"])
+        t["rules_natural"] = (len(t["desktop_rules"]) == 2
+                               and all(k in t["desktop_rules"][0] for k in ("2번까지 더", "처음부터 다시", "정답 보기"))
+                               and all(k in t["desktop_rules"][1] for k in ("AI 답변에 함께 언급된 단어", "예상 밖의 분야"))
+                               and not any(x in " ".join(t["desktop_rules"]) for x in ("최단 +", "+ 2칸", "업종", "·")))
+        check(t["rules_natural"], "tutorial rules use natural wording with bold key points", t["desktop_rules"])
+        t["rules_strong_count"] = page.evaluate("() => document.querySelectorAll('#tutorial .tut-rules strong').length")
+        t["rules_strong_color"] = page.evaluate("() => { const s = document.querySelector('#tutorial .tut-rules strong'); return s ? getComputedStyle(s).color : ''; }")
+        check(2 <= t["rules_strong_count"] <= 6 and t["rules_strong_color"] == "rgb(15, 118, 110)", "tutorial key points are bold + accent #0F766E", [t["rules_strong_count"], t["rules_strong_color"]])
         ctx.close()
 
         # ================= desktop: game flow on p01 =================
         ctx = browser.new_context(viewport={"width": 1280, "height": 800}, locale="ko-KR")
-        ctx.add_init_script("try{localStorage.setItem('acp.v5.tutorial','1')}catch(e){}")
+        ctx.add_init_script("try{localStorage.setItem('acp.v6.tutorial','1')}catch(e){}")
         page = ctx.new_page()
         attach(page, "desktop-game")
         page.goto(base + "index.html", wait_until="networkidle")
@@ -639,9 +800,10 @@ def main():
         layout_start = layout(page)
         report["layout"]["desktop_start"] = layout_start
         report["layout"]["desktop_start"]["choices"] = choices(page)
-        check(g["start_bar"]["progress"] == "남은 6칸" and g["start_bar"]["optimal"] == "최단 4칸" and g["start_bar"]["warn"] is False,
-              "desktop start bar: 남은 6칸 / 최단 4칸", g["start_bar"])
-        check("맘스터치" in g["start_bar"]["title"] and "LG전자" in g["start_bar"]["title"], "game bar has start→goal", g["start_bar"]["title"])
+        st_steps = p01["steps"]
+        check(g["start_bar"]["progress"] == "남은 %d칸" % (st_steps + 2) and g["start_bar"]["optimal"] == "최단 %d칸" % st_steps and g["start_bar"]["warn"] is False,
+              "desktop start bar: 남은 %d칸 / 최단 %d칸" % (st_steps + 2, st_steps), g["start_bar"])
+        check(p01["start_name"] in g["start_bar"]["title"] and p01["end_name"] in g["start_bar"]["title"], "game bar has start→goal", g["start_bar"]["title"])
         check(not g["start_bar"]["hasOldUsage"], "removed old 현재 M / 최대 K칸 usage text")
         g["removed_controls_present"] = page.evaluate("() => ({ search: !!document.querySelector('#nb-search, .search'), filters: !!document.querySelector('.nv-filters, .nv-seg, .nv-kind, #nv-sort'), more: !!document.querySelector('#nv-more-wrap, [data-action=nv-more], .nv-more'), oldGuide: !!document.querySelector('.board-guide, .board-note'), tools: !!document.querySelector('#tools-count, .tools') })")
         check(not any(g["removed_controls_present"].values()), "search / filter / 더 보기 / long guide all removed", g["removed_controls_present"])
@@ -650,9 +812,18 @@ def main():
         g["start_choice_count"] = len(st_choices)
         check(6 <= len(st_choices) <= 8, "desktop start shows 6-8 choices", len(st_choices))
         check(all(c["node"] in adj[p01["start"]] for c in st_choices), "desktop start choices are real neighbors")
-        check(all(c["tag"] and c["tag"] != c["name"] and not c["hasMeta"] for c in st_choices), "choice tiles = name + one short field tag only", st_choices[:3])
-        check(any(dist01[c["node"]] == dist01[p01["start"]] - 1 for c in st_choices), "desktop start includes a dist-1 shortest neighbor")
         model_start = select(p01["start"], p01, [p01["start"]], dist01)
+        st_tag_idx, st_show_tags, st_tag_cnt, st_single_ans = tag_plan(p01["start"], model_start, dist01, nodes)
+        g["start_tag_plan"] = {"show": st_show_tags, "counts": {graph["cats"][k][1]: v for k, v in st_tag_cnt.items()},
+                               "distinct_fields": len(st_tag_cnt), "singleton_answer": st_single_ans}
+        check(st_show_tags and len(st_tag_cnt) >= 3 and max(st_tag_cnt.values()) <= 4,
+              "p01 start board mixes 3+ fields evenly (no spoiler tag)", g["start_tag_plan"])
+        check(all(c["tag"] and c["tag"] != c["name"] and not c["hasMeta"] for c in st_choices)
+              and all(c["tag"] == short_cat(graph["cats"][st_tag_idx[i]][1]) for i, c in enumerate(st_choices)),
+              "choice tiles = name + one short field tag only (matching the tag plan)", [(c["name"], c["tag"]) for c in st_choices[:3]])
+        check(all(not (dist01[c["node"]] == dist01[p01["start"]] - 1 and st_tag_cnt[st_tag_idx[i]] == 1) for i, c in enumerate(st_choices)),
+              "no closest-answer tile carries a singleton tag on p01 start")
+        check(any(dist01[c["node"]] == dist01[p01["start"]] - 1 for c in st_choices), "desktop start includes a dist-1 shortest neighbor")
         check([c["node"] for c in st_choices] == model_start, "desktop start order equals deterministic model", [c["node"] for c in st_choices])
         check(layout_start["allVisible"] and layout_start["visible"] == len(st_choices), "desktop start: all choices visible without scroll", layout_start)
         check(layout_start["playBg"] == "rgb(238, 246, 245)" and layout_start["playBorder"] == "rgb(207, 227, 223)" and layout_start["playRadius"] == "16px",
@@ -689,7 +860,12 @@ def main():
               "relation card default: collapsed 출처 링크 보기, links hidden", card)
         check(len(card["words"]) == 2 and card["words"][0] == p01["start_name"] and card["words"][1] == first_hop["name"], "relation card words A → B", card["words"])
         check(bool(card["question"]) and bool(card["model"]), "relation card shows 1-line question + model", [card["question"], card["model"]])
-        check(len(card["marks"]) >= 1 and card["quoteLines"] <= 2, "relation card quote highlighted within 2 lines", [card["marks"], card["quoteLines"]])
+        qi = quote_info(page, "#last-ev")
+        g["hop1_quote"] = qi
+        check(len(card["marks"]) >= 1 and qi is not None and qi["lineClamp"] == "none" and "hidden" not in qi["overflow"] and not qi["clipped"],
+              "relation card quote: highlighted, no line-clamp / overflow clipping", [card["marks"], qi])
+        check(qi["lines"] <= 3 and qi["btnVisible"] and qi["btnText"] == "원문 전체 보기",
+              "relation card quote is a clean 2-3 line excerpt with 원문 전체 보기 button", [qi["lines"], qi["btnText"]])
         layout_hop = layout(page)
         report["layout"]["desktop_hop"] = layout_hop
         report["layout"]["desktop_hop"]["choices"] = choices(page)
@@ -725,13 +901,59 @@ def main():
         report["shots"].append(f)
         open_details(page, "#last-ev")  # close again
 
+        # 원문 전체 보기 modal: full evidence snippet, large text, links, close button + Escape + backdrop
+        page.click("#last-ev .rel-quote-open")
+        page.wait_for_selector("#quote-modal:not([hidden])", timeout=3000)
+        time.sleep(0.25)
+        mi = modal_info(page)
+        g["hop1_modal"] = {k: v for k, v in mi.items() if k != "fullText"}
+        full_expected = expected_main_quote(p01["start"], first_hop["node"])
+        check(mi["open"] and mi["visible"], "원문 전체 보기 opens the quote modal")
+        check(mi["fullText"] == full_expected and mi["fullLen"] > qi["len"],
+              "quote modal shows the full evidence.json snippet (longer than the excerpt)",
+              {"modal_len": mi["fullLen"], "excerpt_len": qi["len"], "expected_len": len(full_expected)})
+        check(mi["fontSize"] >= 16 and mi["lineHeightRatio"] >= 1.6, "quote modal uses large text + generous line height", [mi["fontSize"], mi["lineHeightRatio"]])
+        check(mi["scrollOverflowY"] == "auto" and mi["links"]["e"] == 2 and mi["links"]["c"] >= 1 and mi["links"]["q"] >= 1 and mi["week"],
+              "quote modal has scroll area + GenRank 브랜드/질문 분야/질문 links + 측정 주", mi["links"])
+        check(mi["words"] == [p01["start_name"], first_hop["name"]] and len(mi["marks"]) >= 1, "quote modal header words + highlights", mi["words"])
+        check(mi["fitsW"] and mi["fitsH"] and mi["scrollW"] <= mi["clientW"] + 1 and mi["closeBtn"], "quote modal fits viewport, no overflow, has 닫기",
+              [mi["fitsW"], mi["fitsH"], mi["scrollW"], mi["clientW"]])
+        f = os.path.join(out, "desktop_quote_expanded.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        overflow(page, "desktop-quote-modal")
+        dot_in_chrome(page, "desktop-quote-modal")
+        upjong_in_chrome(page, "desktop-quote-modal")
+        page.click("#quote-modal .quote-actions [data-action='close-quote']")
+        page.wait_for_selector("#quote-modal", state="hidden", timeout=3000)
+        g["modal_closed_by_btn"] = page.locator("#quote-modal").is_hidden()
+        page.click("#last-ev .rel-quote")
+        page.wait_for_selector("#quote-modal:not([hidden])", timeout=3000)
+        g["modal_open_by_quote_tap"] = modal_info(page)["open"]
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#quote-modal", state="hidden", timeout=3000)
+        g["modal_closed_by_escape"] = page.locator("#quote-modal").is_hidden()
+        page.focus("#last-ev .rel-quote")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#quote-modal:not([hidden])", timeout=3000)
+        g["modal_open_by_keyboard"] = modal_info(page)["open"]
+        page.mouse.click(5, 5)
+        page.wait_for_selector("#quote-modal", state="hidden", timeout=3000)
+        g["modal_closed_by_backdrop"] = page.locator("#quote-modal").is_hidden()
+        check(all([g["modal_closed_by_btn"], g["modal_open_by_quote_tap"], g["modal_closed_by_escape"], g["modal_open_by_keyboard"], g["modal_closed_by_backdrop"]]),
+              "quote modal opens by button/tap/keyboard and closes by button/Escape/backdrop")
+        open_details(page, "#last-ev")
+        g["details_still_toggles_after_modal"] = card_info(page, "#last-ev")["detailsOpen"] is True
+        check(g["details_still_toggles_after_modal"], "출처 링크 보기 still toggles after the quote modal")
+        open_details(page, "#last-ev")  # close again
+
         # undo returns 1 move and restores the same deterministic board
         page.click('[data-action="undo"]')
         time.sleep(0.2)
         g["undo_bar"] = bar_info(page)
         g["undo_last_ev_count"] = page.locator("#last-ev").count()
         undo_choices = choices(page)
-        check(g["undo_bar"]["progress"] == "남은 6칸" and g["undo_last_ev_count"] == 0,
+        check(g["undo_bar"]["progress"] == "남은 %d칸" % (st_steps + 2) and g["undo_last_ev_count"] == 0,
               "undo returns move + clears last-ev", g["undo_bar"])
         check([c["node"] for c in undo_choices] == [c["node"] for c in st_choices], "undo restores identical deterministic choices", [c["name"] for c in undo_choices])
         check(page.locator('[data-action="undo"]').is_disabled(), "undo disabled again at start")
@@ -744,7 +966,7 @@ def main():
         time.sleep(0.2)
         g["after_restart_bar"] = bar_info(page)
         g["after_restart_choices"] = [c["name"] for c in choices(page)]
-        check(g["after_restart_bar"]["progress"] == "남은 6칸" and g["after_restart_choices"] == g["start_choices"],
+        check(g["after_restart_bar"]["progress"] == "남은 %d칸" % (st_steps + 2) and g["after_restart_choices"] == g["start_choices"],
               "restart resets remaining moves + same board", g["after_restart_bar"])
 
         # ================= all 18 puzzles in real UI (deterministic order + shortest path) =================
@@ -764,14 +986,21 @@ def main():
                 dom_nodes = [c["node"] for c in ch]
                 same = dom_nodes == model
                 real = all(x in adj[cur] for x in dom_nodes)
-                if not (same and real and 1 <= len(ch) <= MAX_CHOICES and all(c["tag"] for c in ch)):
+                exp_tags, exp_show, exp_cnt, _ = tag_plan(cur, model, dist, nodes)
+                if exp_show:
+                    tag_ok = all(c["tag"] == short_cat(graph["cats"][exp_tags[i]][1]) for i, c in enumerate(ch))
+                else:
+                    tag_ok = all(c["tag"] == "" for c in ch)
+                if not (same and real and 0 <= len(ch) <= MAX_CHOICES and 6 <= len(ch) <= 8 and tag_ok):
                     ok = False
                 dec = [c for c in ch if dist[c["node"]] == dist[cur] - 1]
                 if not dec:
                     ok = False
                     break
                 turns.append({"cur": nodes[cur][0], "count": len(ch), "same_as_model": same,
-                              "choices": [c["name"] for c in ch], "tags": [c["tag"] for c in ch]})
+                              "choices": [c["name"] for c in ch], "tags": [c["tag"] for c in ch],
+                              "tags_shown": exp_show, "tag_ok": tag_ok,
+                              "tag_counts": {graph["cats"][k][1]: v for k, v in exp_cnt.items()}})
                 nxt = dec[0]["node"]
                 click_node(page, nxt)
                 path.append(nxt)
@@ -785,23 +1014,21 @@ def main():
             ok = ok and cur == pz["end"] and steps == pz["steps"] and ("성공! %d칸 만에 도착 (최단 %d칸)" % (pz["steps"], pz["steps"])) in title
             report["all_puzzles_ui"].append({"id": pz["id"], "pair": pz["start_name"] + "→" + pz["end_name"],
                                              "steps": pz["steps"], "ui_steps": steps, "ok": ok, "title": title, "turns": turns})
-            check(ok, "UI puzzle " + pz["id"] + " playable in 최단 steps with deterministic 6-8 choices",
+            check(ok, "UI puzzle " + pz["id"] + " playable in 최단 steps with deterministic 6-8 choices + tag plan",
                   {"title": title, "steps": steps, "turns": turns[:2]})
             overflow(page, "desktop-" + pz["id"])
             dot_in_chrome(page, "desktop-" + pz["id"])
-        # back to p01 for result checks? use last state not needed; inspect result of p01 quickly
+        # back to p01 for result checks: follow the same greedy deterministic route the game hints as 최단 경로
         page.goto(base + "puzzles/p01/index.html", wait_until="networkidle")
         wait_game(page)
         time.sleep(0.15)
         dist = bfs(adj_lists, p01["end"])
-        cur, path = p01["start"], [p01["start"]]
-        while cur != p01["end"]:
-            ch = choices(page)
-            dec = [c for c in ch if dist[c["node"]] == dist[cur] - 1]
-            nxt = dec[0]["node"]
+        route = [p01["start"]]
+        while route[-1] != p01["end"]:
+            cands = sorted([x for x in adj_lists[route[-1]] if dist[x] == dist[route[-1]] - 1], key=lambda x: -nodes[x][4])
+            route.append(cands[0])
+        for nxt in route[1:]:
             click_node(page, nxt)
-            path.append(nxt)
-            cur = nxt
         page.wait_for_selector("#result-title", timeout=20000)
         page.wait_for_selector(".result .step-card", timeout=20000)
         time.sleep(0.3)
@@ -818,12 +1045,28 @@ def main():
             badges: Array.from(c.querySelectorAll('.rel-badge')).map(b => b.textContent.trim()),
             links: { e: c.querySelectorAll('a[href*="/ko-kr/e/"]').length, c: c.querySelectorAll('a[href*="/ko-kr/c/"]').length, q: c.querySelectorAll('a[href*="/ko-kr/q/"]').length },
             week: c.textContent.includes('2026-52주 (2026-12-20)'), detailsClosed: !c.querySelector('details').open }))""")
-        check(g["result_title"] == "성공! 4칸 만에 도착 (최단 4칸)", "p01 result title", g["result_title"])
-        check(g["result_badge"] == "최단 경로와 같은 4칸", "p01 result badge", g["result_badge"])
-        check(g["step_cards"] == 4 and g["step_details_all_closed"], "result step cards = compact cards with collapsed details", g["step_cards"])
+        pf_steps = p01["steps"]
+        check(g["result_title"] == "성공! %d칸 만에 도착 (최단 %d칸)" % (pf_steps, pf_steps), "p01 result title", g["result_title"])
+        check(g["result_badge"] == "최단 경로와 같은 %d칸" % pf_steps, "p01 result badge", g["result_badge"])
+        check(g["step_cards"] == pf_steps and g["step_details_all_closed"], "result step cards = compact cards with collapsed details", g["step_cards"])
         check(all(sc["links"]["e"] == 2 and sc["links"]["q"] >= 1 and sc["week"] for sc in g["step_cards_info"]), "result step cards keep all links + week", g["step_cards_info"])
-        check(g["copy_text"].startswith("AI 꼬리물기 #1 / 맘스터치→LG전자 4/4칸"), "p01 result copy text", g["copy_text"][:80])
-        check(g["result_bar"]["progress"] == "도착" and g["result_bar"]["optimal"] == "최단 4칸", "result bar shows 도착", g["result_bar"])
+        g["step_quotes"] = all_step_quotes(page)
+        sq_main = [q for q in g["step_quotes"] if q["main"]]
+        check(len(sq_main) == pf_steps and all((not q["clipped"]) and q["clamp"] == "none" and q["btn"] == "원문 전체 보기" for q in sq_main),
+              "result step card main quotes are unclipped excerpts with 원문 전체 보기", sq_main)
+        check(all((not q["clipped"]) and q["clamp"] == "none" for q in g["step_quotes"] if not q["main"]),
+              "result step card extra quotes are unclipped", [q for q in g["step_quotes"] if not q["main"]])
+        page.locator(".step-card .rel-quote-open").first.click()
+        page.wait_for_selector("#quote-modal:not([hidden])", timeout=3000)
+        time.sleep(0.2)
+        rq = modal_info(page)
+        g["result_modal"] = {k: v for k, v in rq.items() if k != "fullText"}
+        check(rq["open"] and rq["links"]["e"] == 2 and rq["week"] and rq["fullLen"] > sq_main[0]["len"],
+              "result step card opens full quote modal with links", [rq["links"], rq["fullLen"], sq_main[0]["len"]])
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#quote-modal", state="hidden", timeout=3000)
+        check(g["copy_text"].startswith("AI 꼬리물기 #1 / %s→%s %d/%d칸" % (p01["start_name"], p01["end_name"], pf_steps, pf_steps)), "p01 result copy text", g["copy_text"][:80])
+        check(g["result_bar"]["progress"] == "도착" and g["result_bar"]["optimal"] == "최단 %d칸" % pf_steps, "result bar shows 도착", g["result_bar"])
         page.evaluate("document.querySelector('.result').scrollIntoView({block:'start'})")
         time.sleep(0.2)
         overflow(page, "desktop-result")
@@ -835,7 +1078,7 @@ def main():
 
         # ================= desktop: game over / hint / giveup / free =================
         ctx = browser.new_context(viewport={"width": 1280, "height": 800}, locale="ko-KR")
-        ctx.add_init_script("try{localStorage.setItem('acp.v5.tutorial','1')}catch(e){}")
+        ctx.add_init_script("try{localStorage.setItem('acp.v6.tutorial','1')}catch(e){}")
         pm = ctx.new_page()
         attach(pm, "desktop-movelimit")
         pm.goto(base + "puzzles/p01/index.html", wait_until="networkidle")
@@ -846,11 +1089,17 @@ def main():
         dist = bfs(adj_lists, p01["end"])
         cur, path = p01["start"], [p01["start"]]
         ml["walk"] = [nodes[cur][0]]
+
+        def detour_pick(cur_n, path_l, ch_l):
+            opts_l = [x for x in ch_l if x != p01["end"]]
+            detour_l = [x for x in opts_l if dist[x] != dist[cur_n] - 1]
+            cand_l = detour_l or opts_l
+            cand_l = sorted(cand_l, key=lambda x: (len(adj[x] - set(path_l) - {x}), nodes[x][4]), reverse=True)
+            return cand_l[0]
+
         for step in range(1, 6):
             ch = select(cur, p01, path, dist)
-            opts = [x for x in ch if x != p01["end"]]
-            detour = [x for x in opts if dist[x] != dist[cur] - 1]
-            nxt = (detour or opts)[0]
+            nxt = detour_pick(cur, path, ch)
             click_node(pm, nxt)
             path.append(nxt)
             cur = nxt
@@ -864,9 +1113,7 @@ def main():
                 ml["gameover_at_4"] = pm.locator("#gameover").count()
         # 6th move -> 0 remaining -> game over
         ch = select(cur, p01, path, dist)
-        opts = [x for x in ch if x != p01["end"]]
-        detour = [x for x in opts if dist[x] != dist[cur] - 1]
-        nxt = (detour or opts)[0]
+        nxt = detour_pick(cur, path, ch)
         click_node(pm, nxt)
         path.append(nxt)
         cur = nxt
@@ -899,7 +1146,7 @@ def main():
         ml["after_retry_bar"] = bar_info(pm)
         ml["after_retry_gameover_count"] = pm.locator("#gameover").count()
         ml["after_retry_choices"] = pm.locator("#neighbors .neighbor[data-node]").count()
-        check(ml["after_retry_bar"]["progress"] == "남은 6칸" and ml["after_retry_gameover_count"] == 0 and ml["after_retry_choices"] == 8,
+        check(ml["after_retry_bar"]["progress"] == "남은 %d칸" % (p01["steps"] + 2) and ml["after_retry_gameover_count"] == 0 and ml["after_retry_choices"] == 8,
               "다시 도전하기 resets to start", ml["after_retry_bar"])
 
         # hint button (1 use) on same page
@@ -914,9 +1161,7 @@ def main():
         cur, path = p01["start"], [p01["start"]]
         for step in range(6):
             ch = select(cur, p01, path, dist)
-            opts = [x for x in ch if x != p01["end"]]
-            detour = [x for x in opts if dist[x] != dist[cur] - 1]
-            nxt = (detour or opts)[0]
+            nxt = detour_pick(cur, path, ch)
             click_node(pm, nxt)
             path.append(nxt)
             cur = nxt
@@ -928,7 +1173,7 @@ def main():
         ml["show_optimal_title"] = pm.inner_text("#result-title")
         ml["show_optimal_kicker"] = pm.inner_text(".result-kicker")
         ml["show_optimal_steps"] = pm.locator(".step-card").count()
-        check(ml["show_optimal_title"] == "맘스터치에서 LG전자까지 최단 4칸" and ml["show_optimal_kicker"] == "정답 경로" and ml["show_optimal_steps"] == 4,
+        check(ml["show_optimal_title"] == "%s에서 %s까지 최단 %d칸" % (p01["start_name"], p01["end_name"], p01["steps"]) and ml["show_optimal_kicker"] == "정답 경로" and ml["show_optimal_steps"] == p01["steps"],
               "최단 경로 보기 shows optimal path", [ml["show_optimal_title"], ml["show_optimal_steps"]])
         f = os.path.join(out, "desktop_show_optimal.png")
         pm.screenshot(path=f)
@@ -985,6 +1230,9 @@ def main():
         page.click('#tutorial [data-tut-node="%d"]' % sim_id)
         time.sleep(0.25)
         t["mobile_sim_card"] = card_info(page, "#tut-ev")
+        t["mobile_sim_quote"] = quote_info(page, "#tut-ev")
+        check(t["mobile_sim_quote"] is not None and t["mobile_sim_quote"]["lineClamp"] == "none" and not t["mobile_sim_quote"]["clipped"],
+              "mobile tutorial quote is not clipped", t["mobile_sim_quote"])
         check(t["mobile_sim_card"]["hasDetails"] and t["mobile_sim_card"]["detailsOpen"] is False, "mobile tutorial relation card details collapsed", t["mobile_sim_card"]["detailsOpen"])
         open_details(page, "#tut-ev")
         t["mobile_sim_card_open"] = card_info(page, "#tut-ev")
@@ -1030,6 +1278,10 @@ def main():
         report["layout"]["mobile_hop"]["choices"] = m_hop_choices
         g["mobile_hop_bar"] = bar_info(page)
         g["mobile_hop_card"] = card_info(page, "#last-ev")
+        g["mobile_hop_quote"] = quote_info(page, "#last-ev")
+        check(g["mobile_hop_quote"] is not None and g["mobile_hop_quote"]["lineClamp"] == "none" and "hidden" not in g["mobile_hop_quote"]["overflow"] and not g["mobile_hop_quote"]["clipped"],
+              "mobile hop quote is not clipped", g["mobile_hop_quote"])
+        check(g["mobile_hop_quote"]["lines"] <= 3 and g["mobile_hop_quote"]["btnText"] == "원문 전체 보기", "mobile hop quote excerpt + 원문 전체 보기", g["mobile_hop_quote"])
         check(m_hop["lastEv"] is not None and m_hop["lastEv"]["bottom"] <= 420, "mobile hop: header+bar+path+relation card ends <= 420px", m_hop["lastEv"])
         check(m_hop["visible"] >= 6 and m_hop["allVisible"] and m_hop["n"] == 8, "mobile hop: 8 choices fully visible without scroll", [m_hop["visible"], m_hop["n"]])
         check(m_hop["neighbors"]["bottom"] <= m_hop["vh"], "mobile hop: choices end inside first screen", m_hop["neighbors"])
@@ -1048,6 +1300,27 @@ def main():
         report["shots"].append(f)
         open_details(page, "#last-ev")
 
+        # mobile 원문 전체 보기: scrollable large text + links
+        page.click("#last-ev .rel-quote-open")
+        page.wait_for_selector("#quote-modal:not([hidden])", timeout=3000)
+        time.sleep(0.25)
+        mm = modal_info(page)
+        g["mobile_modal"] = {k: v for k, v in mm.items() if k != "fullText"}
+        check(mm["open"] and mm["fontSize"] >= 16 and mm["lineHeightRatio"] >= 1.6, "mobile quote modal large text", [mm["fontSize"], mm["lineHeightRatio"]])
+        check(mm["links"]["e"] == 2 and mm["links"]["c"] >= 1 and mm["links"]["q"] >= 1 and mm["week"] and mm["scrollOverflowY"] == "auto",
+              "mobile quote modal has links + scroll area", mm["links"])
+        check(mm["fitsW"] and mm["scrollW"] <= mm["clientW"] + 1, "mobile quote modal fits width, no overflow", [mm["fitsW"], mm["scrollW"], mm["clientW"]])
+        overflow(page, "mobile-quote-modal")
+        dot_in_chrome(page, "mobile-quote-modal")
+        upjong_in_chrome(page, "mobile-quote-modal")
+        f = os.path.join(out, "mobile_quote_expanded.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        page.click("#quote-modal .quote-close")
+        page.wait_for_selector("#quote-modal", state="hidden", timeout=3000)
+        g["mobile_modal_closed"] = page.locator("#quote-modal").is_hidden()
+        check(g["mobile_modal_closed"], "mobile quote modal closes by 닫기")
+
         # mobile: finish p01
         dist = bfs(adj_lists, p01["end"])
         cur = mh["node"]
@@ -1063,7 +1336,7 @@ def main():
         page.wait_for_selector(".result .step-card", timeout=20000)
         time.sleep(0.3)
         g["mobile_result_title"] = page.inner_text("#result-title")
-        check(g["mobile_result_title"] == "성공! 4칸 만에 도착 (최단 4칸)", "mobile p01 win", g["mobile_result_title"])
+        check(g["mobile_result_title"] == "성공! %d칸 만에 도착 (최단 %d칸)" % (p01["steps"], p01["steps"]), "mobile p01 win", g["mobile_result_title"])
         overflow(page, "mobile-result")
         dot_in_chrome(page, "mobile-result")
         page.evaluate("document.querySelector('.result').scrollIntoView({block:'start'})")
@@ -1133,13 +1406,22 @@ def main():
         "index_has_tutorial": 'id="tutorial"' in idx_html,
         "index_has_tut_data": 'id="tut-data"' in idx_html,
         "index_has_open_button": 'data-action="open-tutorial"' in idx_html,
-        "index_has_two_rules": idx_html.count('<li>지금 단어와 실제로 연결된 이웃만 누를 수 있고') == 1 and idx_html.count('<li>AI 답변에 함께 언급된 단어를 따라가는 퍼즐이라') == 1,
+        "index_has_two_rules": idx_html.count('<li>지금 단어와 이어진 이웃을 눌러 목표까지 이동해요. 최단 거리보다 <strong>2번까지 더</strong> 누를 수 있고,') == 1 and idx_html.count('<li><strong>AI 답변에 함께 언급된 단어</strong>를 따라가는 퍼즐이라, <strong>예상 밖의 분야</strong>로도 이어져요.</li>') == 1,
+        "index_tutorial_bold_points": all(x in idx_html for x in ('<strong>2번까지 더</strong>', '<strong>처음부터 다시</strong>', '<strong>정답 보기</strong>', '<strong>AI 답변에 함께 언급된 단어</strong>', '<strong>예상 밖의 분야</strong>')),
+        "index_has_no_awkward_move_wording": all(x not in idx_html for x in ('최단 + 2칸', '최단 거리 + 2칸', '+ 2칸까지')),
         "index_has_no_old_tutorial_copy": all(x not in idx_html for x in ('tut-note', 'tut-try-q', 'tut-example')),
         "index_has_no_data_correct": "data-correct" not in idx_html,
-        "p01_has_remaining_badge": ("남은 6칸" in p01_html),
-        "p01_has_optimal_faint": ("최단 4칸" in p01_html),
+        "p01_has_remaining_badge": ("남은 %d칸" % (p01["steps"] + 2) in p01_html),
+        "p01_has_optimal_faint": ("최단 %d칸" % p01["steps"] in p01_html),
         "p01_has_no_old_usage": ("현재 0 / 최대" not in p01_html),
-        "appjs_v5_tutorial_key": ("acp.v5.tutorial" in appjs_txt and "acp.v3.tutorial" not in appjs_txt),
+        "p01_has_no_awkward_move_wording": all(x not in p01_html for x in ('최단 + 2칸', '최단 거리 + 2칸', '+ 2칸까지')),
+        "about_has_no_awkward_move_wording": all(x not in about_html for x in ('최단 + 2칸', '최단 거리 + 2칸', '+ 2칸까지')),
+        "about_mentions_quote_modal_and_tag_plan": ('원문 전체 보기' in about_html and '태그를 아예 표시하지 않아' in about_html),
+        "appjs_v6_tutorial_key": ("acp.v6.tutorial" in appjs_txt and "acp.v5.tutorial" not in appjs_txt),
+        "appjs_has_quote_modal": all(x in appjs_txt for x in ("quote-modal", "원문 전체 보기", "quote-full", "open-quote", "close-quote")),
+        "appjs_has_tag_plan": ("function tagPlan" in appjs_txt and "data-tags" in appjs_txt),
+        "css_has_no_line_clamp": ("-webkit-line-clamp" not in css_txt),
+        "css_has_quote_dialog": all(x in css_txt for x in (".quote-overlay", ".quote-card", ".quote-full", ".quote-scroll")),
         "appjs_has_details_toggle": ("출처 링크 보기" in appjs_txt and "rel-src-details" in appjs_txt),
         "appjs_has_no_search_filter_more": all(x not in appjs_txt for x in ("nb-search", "nv-more", "nv-kind", "nv-sort", "tools-count", "board-guide", "board-note")),
         "appjs_max_choices_8": "MAX_CHOICES = 8" in appjs_txt,
@@ -1153,6 +1435,7 @@ def main():
         if isinstance(v, bool):
             check(v, "static: " + k)
     docs_root = os.path.join(ROOT, "docs")
+    awkward_files = []
     for dp, _dn, fn in os.walk(docs_root):
         rel_dir = os.path.relpath(dp, docs_root).replace("\\", "/")
         if rel_dir == "data" or rel_dir.startswith("data/"):
@@ -1166,6 +1449,10 @@ def main():
                     report["middle_dot_raw_files"].append(os.path.relpath(p, ROOT))
                 if "업종" in txt:
                     report["upjong_raw_files"].append(os.path.relpath(p, ROOT))
+                if any(x in txt for x in ("최단 + 2칸", "최단 거리 + 2칸", "최단+2칸", "+ 2칸까지")):
+                    awkward_files.append(os.path.relpath(p, ROOT))
+    report["awkward_move_wording_files"] = awkward_files
+    check(not awkward_files, "no awkward '최단 + 2칸' wording in generated HTML/JS/CSS", awkward_files)
     check(not report["middle_dot_pages"] and not report["middle_dot_raw_files"], "no middle dot (·) in UI copy / raw files",
           [report["middle_dot_pages"], report["middle_dot_raw_files"]])
     check(not report["upjong_pages"] and not report["upjong_raw_files"], "no 업종 wording anywhere",

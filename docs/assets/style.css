@@ -305,6 +305,7 @@ button { font: inherit; letter-spacing: inherit; color: inherit; }
 .tut-card:focus { outline: none; }
 .tut-title { margin: 0 0 8px; font-size: 20px; letter-spacing: -0.03em; font-weight: 800; }
 .tut-rules { margin: 0 0 10px; padding-left: 20px; color: var(--ink-2); font-size: 14.5px; line-height: 1.5; }
+.tut-rules strong { color: var(--accent); font-weight: 800; }
 .tut-rules li { margin-bottom: 4px; }
 .tut-rules li:last-child { margin-bottom: 0; }
 .tut-note { margin: 0 0 10px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
@@ -336,6 +337,35 @@ button { font: inherit; letter-spacing: inherit; color: inherit; }
 .tut-ev .ev-q { font-weight: 600; }
 .tut-actions { display: flex; gap: 8px; margin-top: 10px; justify-content: flex-end; flex-wrap: wrap; }
 body.tut-active { overflow: hidden; }
+
+/* ---------- full quote dialog (원문 전체 보기) ---------- */
+.quote-overlay { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(17, 24, 39, 0.5); }
+.quote-card { width: 100%; max-width: 640px; max-height: 88vh; overflow-y: auto; background: #FFFFFF; border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px 14px; text-align: left; }
+.quote-card:focus { outline: none; }
+.quote-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.quote-kicker { margin: 0; font-size: 13px; font-weight: 800; color: var(--accent-dark); }
+.quote-close { border: 0; background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; min-height: 32px; padding: 4px 10px; border-radius: 8px; cursor: pointer; }
+.quote-close:hover { background: var(--surface); color: var(--ink); }
+.quote-pair { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.quote-pair .rel-word { font-size: 19px; }
+.quote-badges { margin-top: 6px; }
+.quote-meta { margin: 10px 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.quote-meta .rel-q { font-size: 15px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.quote-meta .rel-model { font-size: 12.5px; color: var(--muted); }
+.quote-scroll { margin-top: 10px; max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; }
+.quote-full { margin: 0; padding: 12px 14px; border-left: 3px solid var(--accent-line); background: var(--surface); border-radius: 0 10px 10px 0; font-size: 17px; line-height: 1.75; color: var(--ink); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.quote-card .rel-links { margin-top: 10px; padding-top: 10px; }
+.quote-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+body.quote-active { overflow: hidden; }
+
+@media (max-width: 680px) {
+  .quote-overlay { padding: 10px; }
+  .quote-card { padding: 14px 14px 12px; max-height: 90vh; }
+  .quote-scroll { max-height: 42vh; }
+  .quote-full { font-size: 16px; line-height: 1.75; padding: 10px 12px; }
+  .quote-close { min-height: 40px; }
+  .quote-actions .btn { min-height: 44px; }
+}
 
 /* ---------- responsive ---------- */
 @media (max-width: 900px) {
@@ -525,7 +555,12 @@ body.tut-active { overflow: hidden; }
 .rel-meta { margin: 6px 0 0; gap: 5px 6px; flex-wrap: wrap; }
 .rel-meta .rel-q { font-size: 13.5px; font-weight: 600; }
 .rel-meta .rel-model { font-size: 11px; }
-.rel-quote { margin: 5px 0 0; padding: 5px 8px; border-left-width: 3px; font-size: 12.5px; line-height: 1.5; border-radius: 0 7px 7px 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rel-quote { margin: 5px 0 0; padding: 6px 9px 7px; border-left-width: 3px; font-size: 12.5px; line-height: 1.55; border-radius: 0 7px 7px 0; }
+.rel-quote[data-quote-id] { cursor: pointer; }
+.rel-quote[data-quote-id]:hover { background: #E9F4F2; }
+.rel-quote-foot { display: flex; justify-content: flex-end; margin-top: 3px; }
+.rel-quote-open { border: 1px solid #D5E2DF; background: #FFFFFF; color: var(--accent-dark); font-size: 11.5px; font-weight: 700; line-height: 1.2; padding: 3px 10px; min-height: 28px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+.rel-quote-open:hover { border-color: var(--accent); background: var(--accent-soft); }
 .rel-note { margin: 5px 0 0; font-size: 11.5px; }
 .rel-src-details { margin-top: 4px; }
 .rel-src-details > summary { cursor: pointer; font-size: 11.5px; font-weight: 600; color: var(--muted); padding: 3px 0; list-style: none; display: inline-flex; align-items: center; gap: 4px; user-select: none; }
@@ -590,7 +625,8 @@ body.tut-active { overflow: hidden; }
   .rel-arrow { order: 3; }
   .rel-bridge { order: 2; flex: 0 1 auto; }
   .rel-word-b { order: 4; }
-  .rel-quote { font-size: 12px; }
+  .rel-quote { font-size: 12px; line-height: 1.55; padding: 5px 8px 6px; }
+  .rel-quote-open { min-height: 32px; padding: 3px 10px; }
   .last-ev.rel-card { padding: 8px 9px 5px; }
   .rel-meta .rel-q { font-size: 13px; }
   .tut-card { padding: 14px 13px 12px; }

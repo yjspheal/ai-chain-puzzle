@@ -12,7 +12,7 @@
   var PAGE_PUZZLE = document.body.getAttribute('data-puzzle') || '';
 
   var STORE_KEY = 'acp.v1.records';
-  var TUT_KEY = 'acp.v5.tutorial';
+  var TUT_KEY = 'acp.v6.tutorial';
   var DAY_MS = 86400000;
   var DAY0 = Math.floor(Date.UTC(2026, 11, 22) / DAY_MS); // 2026-12-22 KST
 
@@ -437,20 +437,100 @@
     return out.join('');
   }
 
-  // keep both highlighted names visible inside the 2-line quote box: trim around the first mention
-  function excerptQuote(text, names) {
+  // clean short excerpt around the first mention (2 lines on mobile, no CSS clipping)
+  var EXCERPT_LEN = 48;
+  function excerptQuote(text, names, maxLen) {
     text = String(text || '');
-    if (text.length <= 130) return text;
+    maxLen = maxLen || EXCERPT_LEN;
+    if (text.length <= maxLen) return text;
     var low = text.toLowerCase(), idx = -1;
     (names || []).forEach(function (nm) {
       if (!nm) return;
       var i = low.indexOf(String(nm).toLowerCase());
       if (i >= 0 && (idx < 0 || i < idx)) idx = i;
     });
-    if (idx < 0) return text.slice(0, 130) + '…';
-    var start = Math.max(0, idx - 22);
-    var end = Math.min(text.length, start + 130);
-    return (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
+    var start = idx < 0 ? 0 : Math.max(0, idx - 10);
+    if (start + maxLen > text.length) start = Math.max(0, text.length - maxLen);
+    var end = Math.min(text.length, start + maxLen);
+    var piece = text.slice(start, end).replace(/^[\s…]+/, '').replace(/[\s…]+$/, '');
+    return (start > 0 ? '…' : '') + piece + (end < text.length ? '…' : '');
+  }
+
+  // ---------- full quote dialog (원문 전체 보기) ----------
+  var QUOTES = {};
+  var QUOTE_SEQ = 0;
+  var QMODAL = { lastFocus: null };
+
+  function registerQuote(data) {
+    QUOTE_SEQ += 1;
+    var id = 'q' + QUOTE_SEQ;
+    QUOTES[id] = data;
+    return id;
+  }
+  function quoteModalOpen() {
+    var m = document.getElementById('quote-modal');
+    return !!(m && !m.hidden);
+  }
+  function ensureQuoteModal() {
+    var ov = document.getElementById('quote-modal');
+    if (ov) return ov;
+    ov = document.createElement('div');
+    ov.id = 'quote-modal';
+    ov.className = 'quote-overlay';
+    ov.hidden = true;
+    ov.innerHTML = '<div class="quote-card" role="dialog" aria-modal="true" aria-labelledby="quote-title" tabindex="-1">' +
+      '<div class="quote-head"><p class="quote-kicker" id="quote-title">AI 답변 원문</p>' +
+      '<button type="button" class="quote-close" data-action="close-quote" aria-label="원문 닫기">닫기</button></div>' +
+      '<div class="quote-body" id="quote-body"></div>' +
+      '</div>';
+    document.body.appendChild(ov);
+    ov.addEventListener('click', function (e) {
+      if (e.target === ov) closeQuoteModal();
+    });
+    return ov;
+  }
+  function openQuoteModal(id) {
+    var data = QUOTES[id];
+    if (!data) return;
+    var ov = ensureQuoteModal();
+    var body = document.getElementById('quote-body');
+    var d = data.d || {};
+    var names = data.names || [];
+    body.innerHTML =
+      '<div class="quote-pair">' +
+        '<span class="rel-word rel-word-a">' + esc(d.a ? d.a.name : '') + '</span>' +
+        '<span class="rel-arrow" aria-hidden="true">→</span>' +
+        '<span class="rel-word rel-word-b">' + esc(d.b ? d.b.name : '') + '</span>' +
+      '</div>' +
+      '<div class="quote-badges rel-badges">' + relBadgesHTML(d) + '</div>' +
+      '<p class="quote-meta"><a class="rel-q" href="' + esc(data.qu || '') + '" target="_blank" rel="noopener">' + esc(data.q || '') + '</a>' +
+        '<span class="rel-model">' + esc(data.model || '') + '</span></p>' +
+      '<div class="quote-scroll"><blockquote class="quote-full">' + highlightQuote(data.text, names) + '</blockquote></div>' +
+      relLinksHTML(d) +
+      '<div class="quote-actions"><button type="button" class="btn btn-primary btn-sm" data-action="close-quote">닫기</button></div>';
+    QMODAL.lastFocus = document.activeElement;
+    ov.hidden = false;
+    document.body.classList.add('quote-active');
+    var card = ov.querySelector('.quote-card');
+    if (card) { try { card.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  function closeQuoteModal() {
+    var ov = document.getElementById('quote-modal');
+    if (!ov || ov.hidden) return;
+    ov.hidden = true;
+    document.body.classList.remove('quote-active');
+    var lf = QMODAL.lastFocus;
+    if (lf && lf.focus && document.contains(lf)) { try { lf.focus({ preventScroll: true }); } catch (e) {} }
+    QMODAL.lastFocus = null;
+  }
+  // excerpt in the card + light button that opens the full scrollable quote
+  function relQuoteHTML(fullText, names, opts) {
+    opts = opts || {};
+    var id = registerQuote({ text: fullText, names: names || [], d: opts.d || null, q: opts.q || '', qu: opts.qu || '', model: opts.model || '' });
+    var ex = excerptQuote(fullText, names);
+    return '<blockquote class="rel-quote" data-quote-id="' + id + '" role="button" tabindex="0" aria-label="AI 답변 원문 전체 보기">' +
+      highlightQuote(ex, names) + '</blockquote>' +
+      '<div class="rel-quote-foot"><button type="button" class="rel-quote-open" data-action="open-quote" data-quote-id="' + id + '">원문 전체 보기</button></div>';
   }
 
   function relLinksHTML(d) {
@@ -497,7 +577,7 @@
       out.push('<p class="rel-meta"><a class="rel-q" href="' + esc(mainA.qu) + '" target="_blank" rel="noopener">' + esc(mainA.q) + '</a>' +
         '<span class="rel-model">' + esc(mainA.model) + '</span></p>');
       if (mainA.quote) {
-        out.push('<blockquote class="rel-quote">' + highlightQuote(excerptQuote(mainA.quote, [d.a.name, d.b.name]), [d.a.name, d.b.name]) + '</blockquote>');
+        out.push(relQuoteHTML(mainA.quote, [d.a.name, d.b.name], { d: d, q: mainA.q, qu: mainA.qu, model: mainA.model }));
       } else {
         out.push('<p class="rel-note">이 답변에서 두 이름이 함께 언급됐어요.</p>');
       }
@@ -555,22 +635,49 @@
   function choicesFor(cur) {
     return selectNeighbors(cur, S.P, S.path, S.distEnd);
   }
-  function neighborTileHTML(n, cur, disabled) {
+  // Field tags only help when the board is actually mixed. When one tag would point straight at
+  // the answer (a lone singleton tag on a shortest-path neighbor, or 6+ tiles sharing one tag),
+  // hide the tag row for that turn instead of printing an arrow to the answer.
+  function tagPlan(cur, chosen, distEnd) {
+    var curCat = M.nodes[cur].cat;
+    var tags = chosen.map(function (n) { return repCat(curCat, n); });
+    var cnt = {}, top = 0, distinct = 0;
+    tags.forEach(function (t) {
+      cnt[t] = (cnt[t] || 0) + 1;
+      if (cnt[t] > top) top = cnt[t];
+    });
+    for (var k in cnt) { if (Object.prototype.hasOwnProperty.call(cnt, k)) distinct++; }
+    var dc = distEnd ? distEnd[cur] : -1;
+    var singletonAnswer = false;
+    if (distEnd) {
+      for (var i = 0; i < chosen.length; i++) {
+        if (cnt[tags[i]] === 1 && distEnd[chosen[i]] === dc - 1) { singletonAnswer = true; break; }
+      }
+    }
+    var show = !(top >= 6 || singletonAnswer);
+    return { tags: tags, show: show, top: top, distinct: distinct, spoiler: !show };
+  }
+  function neighborTileHTML(n, cur, disabled, tagIdx, showTag) {
     var nd = M.nodes[n];
     var curCat = (cur != null && M.nodes[cur]) ? M.nodes[cur].cat : nd.cat;
+    var tag = (tagIdx != null) ? tagIdx : repCat(curCat, n);
     var cls = 'neighbor' + (n === S.P.end ? ' is-target' : '');
     var dis = disabled ? ' disabled aria-disabled="true"' : '';
     var act = disabled ? '' : ' data-action="pick"';
     return '<button type="button" class="' + cls + '"' + act + ' data-node="' + n + '" data-name="' + esc(nd.name) + '"' + dis + '>' +
       '<span class="nb-name">' + esc(nd.name) + '</span>' +
-      '<span class="nb-tag">' + esc(shortCat(repCat(curCat, n))) + '</span></button>';
+      (showTag === false ? '' : '<span class="nb-tag">' + esc(shortCat(tag)) + '</span>') + '</button>';
   }
   function renderNvList() {
     if (!S || S.status !== 'playing') return;
     var cur = S.path[S.path.length - 1];
     var list = choicesFor(cur);
+    var plan = tagPlan(cur, list, S.distEnd);
     var box = $('#neighbors');
-    if (box) box.innerHTML = list.map(function (n) { return neighborTileHTML(n, cur, false); }).join('');
+    if (box) {
+      box.setAttribute('data-tags', plan.show ? 'shown' : 'hidden');
+      box.innerHTML = list.map(function (n, i) { return neighborTileHTML(n, cur, false, plan.tags[i], plan.show); }).join('');
+    }
   }
 
   function hintBoxHTML() {
@@ -608,7 +715,9 @@
   function gameOverHTML() {
     var P = S.P, path = S.path;
     var cur = path[path.length - 1];
-    var locked = choicesFor(cur).map(function (n) { return neighborTileHTML(n, cur, true); }).join('');
+    var list = choicesFor(cur);
+    var plan = tagPlan(cur, list, S.distEnd);
+    var locked = list.map(function (n, i) { return neighborTileHTML(n, cur, true, plan.tags[i], plan.show); }).join('');
     return endpointsHTML(P, path.length - 1) + pathbarHTML(P, path) +
       '<div class="board">' +
       '<div class="gameover" id="gameover" role="alert">' +
@@ -620,7 +729,7 @@
       '<button type="button" class="btn" data-action="show-optimal">최단 경로 보기</button>' +
       '</div></div>' +
       lastEvHTML() +
-      '<div class="neighbors neighbors-locked" aria-disabled="true">' + locked + '</div>' +
+      '<div class="neighbors neighbors-locked" id="neighbors" data-tags="' + (plan.show ? 'shown' : 'hidden') + '" aria-disabled="true">' + locked + '</div>' +
       '</div>';
   }
 
@@ -1136,7 +1245,17 @@
       if (e.target === ov) closeTutorial(true);
     });
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && !ov.hidden) closeTutorial(true);
+      if (e.key !== 'Escape') return;
+      if (quoteModalOpen()) { closeQuoteModal(); return; }
+      if (!ov.hidden) closeTutorial(true);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      var el = document.activeElement;
+      if (el && el.tagName === 'BLOCKQUOTE' && el.hasAttribute('data-quote-id')) {
+        e.preventDefault();
+        openQuoteModal(el.getAttribute('data-quote-id'));
+      }
     });
     if (!tutorialSeen()) openTutorial(true);
   }
@@ -1147,9 +1266,13 @@
     if (!(e.target.closest && e.target.closest('.fp-field'))) {
       $$('.fp-suggest').forEach(function (l) { l.hidden = true; });
     }
+    var qb = e.target.closest ? e.target.closest('blockquote.rel-quote[data-quote-id]') : null;
+    if (qb) { openQuoteModal(qb.getAttribute('data-quote-id')); return; }
     var t = e.target.closest ? e.target.closest('[data-action]') : null;
     if (!t) return;
     var act = t.getAttribute('data-action');
+    if (act === 'open-quote') { openQuoteModal(t.getAttribute('data-quote-id')); return; }
+    if (act === 'close-quote') { closeQuoteModal(); return; }
     if (act === 'open-tutorial') { openTutorial(false); return; }
     if (act === 'retry') { initGame(); return; }
     if (act === 'retry-evidence') { ensureEvidence().then(function () { renderGame(); }, function () { renderGame(); }); return; }
