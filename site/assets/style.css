@@ -295,34 +295,38 @@ button { font: inherit; letter-spacing: inherit; color: inherit; }
 .tut-open { min-height: 44px; padding: 6px 14px; font-size: 14px; flex: 0 0 auto; }
 
 .board-guide { margin: 16px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--muted); }
-.board-guide + .tools { margin-top: 8px; }
+.board-note { margin: 4px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+.board-guide + .tools, .board-note + .tools { margin-top: 8px; }
 .game-loading .board-guide { margin: 0; max-width: 560px; }
+.game-loading .board-note { margin: 4px 0 0; max-width: 560px; }
 
 .tut-overlay { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(17, 24, 39, 0.45); overflow-y: auto; }
 .tut-card { width: 100%; max-width: 520px; margin: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 22px 22px 18px; text-align: left; }
 .tut-card:focus { outline: none; }
-.tut-title { margin: 0 0 10px; font-size: 20px; letter-spacing: -0.03em; font-weight: 800; }
-.tut-rules { margin: 0 0 16px; padding-left: 20px; color: var(--ink-2); font-size: 14.5px; line-height: 1.55; }
+.tut-title { margin: 0 0 8px; font-size: 20px; letter-spacing: -0.03em; font-weight: 800; }
+.tut-rules { margin: 0 0 10px; padding-left: 20px; color: var(--ink-2); font-size: 14.5px; line-height: 1.5; }
 .tut-rules li { margin-bottom: 4px; }
 .tut-rules li:last-child { margin-bottom: 0; }
-.tut-try { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); padding: 14px 14px 12px; }
+.tut-note { margin: 0 0 10px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.tut-try { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); padding: 12px 14px 10px; }
 .tut-try-title { margin: 0 0 4px; font-size: 12.5px; font-weight: 700; color: var(--accent); }
 .tut-try-q { margin: 0 0 10px; font-size: 15px; color: var(--ink); }
-.tut-endpoints { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 6px; }
+.tut-example { margin: -2px 0 8px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.tut-endpoints { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 4px; }
 .tut-ep { display: inline-flex; align-items: baseline; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; background: var(--bg); min-width: 0; }
 .tut-ep .ep-label { display: inline; margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 .tut-ep strong { font-size: 15px; font-weight: 800; overflow-wrap: anywhere; }
 .tut-ep.is-goal { border-color: var(--accent-line); background: var(--accent-soft); }
 .tut-ep.is-goal .ep-label { color: var(--accent); }
 .tut-arrow { color: var(--accent); font-weight: 700; }
-.tut-path { margin: 0 0 8px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
-.tut-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.tut-opt { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 44px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--bg); font-size: 14.5px; font-weight: 600; cursor: pointer; text-align: center; overflow-wrap: anywhere; }
+.tut-path { margin: 0 0 6px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.tut-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.tut-opt { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 44px; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--bg); font-size: 14.5px; font-weight: 600; cursor: pointer; text-align: center; overflow-wrap: anywhere; }
 .tut-opt:hover { border-color: var(--accent); background: var(--accent-soft); }
 .tut-opt .tut-cat { font-size: 11.5px; font-weight: 500; color: var(--muted); }
 .tut-opt.is-target { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); }
 .tut-opt.is-target .tut-cat { color: var(--accent); font-weight: 700; }
-.tut-msg { margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+.tut-msg { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
 .tut-msg:empty { display: none; }
 .tut-back { margin-top: 8px; min-height: 44px; }
 .tut-result { margin-top: 10px; }
@@ -330,7 +334,7 @@ button { font: inherit; letter-spacing: inherit; color: inherit; }
 .tut-success-sub { margin: 0; font-size: 13px; color: var(--ink-2); }
 .tut-ev { margin-top: 8px; border: 1px solid var(--accent-line); background: var(--bg); border-radius: 9px; padding: 10px 12px; font-size: 13px; color: var(--ink-2); }
 .tut-ev .ev-q { font-weight: 600; }
-.tut-actions { display: flex; gap: 8px; margin-top: 14px; justify-content: flex-end; flex-wrap: wrap; }
+.tut-actions { display: flex; gap: 8px; margin-top: 10px; justify-content: flex-end; flex-wrap: wrap; }
 body.tut-active { overflow: hidden; }
 
 /* ---------- responsive ---------- */
@@ -369,9 +373,9 @@ body.tut-active { overflow: hidden; }
   .free-panel { padding: 16px; }
   .free-fields { grid-template-columns: 1fr; }
   .pager a { flex: 1 1 auto; }
-  .tut-card { padding: 18px 16px 14px; }
+  .tut-card { padding: 14px 14px 12px; }
   .tut-title { font-size: 19px; }
-  .tut-rules { font-size: 14px; }
+  .tut-rules { font-size: 14px; line-height: 1.45; }
   .tut-actions .btn { flex: 1 1 auto; }
 }
 

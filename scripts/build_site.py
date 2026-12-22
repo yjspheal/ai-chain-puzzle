@@ -203,10 +203,11 @@ def static_game_html(pz, cats):
         + endpoints_html(pz, cats) +
         '\n<div class="game-loading"><span class="spinner" aria-hidden="true"></span>'
         '<p>퍼즐 데이터를 불러오는 중입니다…</p>'
-        '<p class="board-guide">지금 단어에 실제로 연결된 이웃만 보여 줍니다. 누르면 한 칸 이동하고 두 단어의 관계 카드가 표시됩니다 (같은 AI 답변 또는 같은 출처). 이동 횟수는 최단 ' + str(pz["steps"]) + '칸 + 2칸 = ' + str(pz["steps"] + 2) + '칸까지입니다.</p>'
-        '<p class="hero-sub">출발 '
-        + esc(pz["start_name"]) + '에서 목표 ' + esc(pz["end_name"]) + '까지, 이번 주 AI 6곳의 답변에서 실제로 연결된 이웃을 따라 최소 '
-        + str(pz["steps"]) + '칸으로 잇는 퍼즐입니다.</p>'
+        '<p class="board-guide">지금 단어에 실제로 연결된 이웃만 보여 줍니다. 누르면 한 칸 이동하고 두 단어의 관계 카드가 표시됩니다 (AI 답변에 함께 언급 또는 같은 출처 사이트 인용). 이동 횟수는 최단 ' + str(pz["steps"]) + '칸 + 2칸 = ' + str(pz["steps"] + 2) + '칸까지입니다.</p>'
+        '<p class="board-note">참고: AI가 실제로 한 답변에 함께 언급한 단어를 연결해서, 예상 밖의 분야로 이어질 수 있어요.</p>'
+        '<p class="hero-sub">AI 6곳의 답변에서 실제로 이어진 이웃을 눌러 '
+        + esc(pz["start_name"]) + '에서 ' + esc(pz["end_name"]) + '까지 최단 '
+        + str(pz["steps"]) + '칸으로 건너가는 퍼즐입니다.</p>'
         '<noscript><p>이 퍼즐은 자바스크립트로 동작합니다. 브라우저에서 자바스크립트를 허용해 주세요.</p></noscript>'
         '</div>\n</div>\n</section>'
     )
@@ -251,7 +252,7 @@ def fact_card(fact, idx):
         '<div class="fact-head"><span class="fact-kicker">사실 ' + str(idx + 1).zfill(2) + '</span>'
         '<span class="fact-headline">' + esc(fact["headline"]) + '</span></div>'
         '<h2 class="fact-title">' + esc(fact["title"]) + '</h2>'
-        '<p class="fact-body">' + esc(fact["body"]) + '</p>'
+        '<p class="fact-body">' + esc(fact["body"].replace("업종을", "산업 분야를").replace("업종", "산업 분야")) + '</p>'
         + ('<dl class="fact-stats">' + stats + '</dl>' if stats else '') +
         groups +
         '<ul class="fact-evidence">' + ev + '</ul>'
@@ -419,11 +420,14 @@ def tutorial_modal_html(tut, page_key):
         '<ol class="tut-rules">\n'
         '<li>출발 단어에서 목표 단어까지, 지금 단어와 실제로 연결된 이웃만 눌러 한 칸씩 이동합니다.</li>\n'
         '<li>이동 횟수는 최단 거리 + 2칸까지입니다. 다 쓰면 그 자리에서 멈추고, 뒤로가기 (한 칸)는 남은 이동 1칸을 돌려줍니다.</li>\n'
-        '<li>이웃을 누르면 두 단어의 관계가 바로 뜹니다. 같은 AI 답변에 함께 나왔거나 같은 출처를 인용한 연결만 보여 줍니다.</li>\n'
+        '<li>이웃을 누르면 두 단어의 관계 카드가 바로 뜹니다. AI 답변에 함께 언급됐거나 같은 출처 사이트를 인용한 연결만 보여 줍니다.</li>\n'
         '</ol>\n'
+        '<p class="tut-note">참고: AI가 실제로 한 답변에 함께 언급한 단어를 연결해서, 예상 밖의 분야로 이어질 수 있어요.</p>\n'
         '<div class="tut-try">\n'
         '<p class="tut-try-title">' + esc(s["name"]) + '와 실제로 연결된 이웃 ' + str(len(opt_ids)) + '개 누르기</p>\n'
-        '<p class="tut-try-q">' + esc(", ".join(cats_in_options)) + ' 분야의 단어가 모두 ' + esc(s["name"]) + '와 실제로 이어져 있습니다. 하나를 누르면 관계 카드가 바로 뜹니다.</p>\n'
+        '<p class="tut-try-q">' + esc(", ".join(cats_in_options)) + ' 질문의 단어가 모두 ' + esc(s["name"]) + '와 실제로 이어져 있습니다.</p>\n'
+        # real evidence for the fixed 이케아 tutorial: the '가성비 좋은 아이스크림은?' answer mentions 이케아's 700원 soft cone next to 월드콘
+        '<p class="tut-example">예: 700원 소프트 콘 덕분에 가구 브랜드 이케아가 아이스크림 질문 답변에 월드콘과 함께 나왔어요.</p>\n'
         '<div class="tut-endpoints">'
         '<span class="tut-ep"><span class="ep-label">출발</span><strong>' + esc(s["name"]) + '</strong></span>'
         '<span class="tut-arrow" aria-hidden="true">→</span>'
@@ -469,7 +473,7 @@ def build_home(graph, puzzles, facts, meta):
         + tutorial_open_button_html() +
         '</div>\n'
         '<h1 class="hero-title" id="hero-title">' + esc(today["start_name"]) + '에서 ' + esc(today["end_name"]) + '까지</h1>\n'
-        '<p class="hero-sub" id="hero-sub">출발 단어에서 목표 단어까지, 지금 단어와 실제로 연결된 이웃을 눌러 최소 칸수로 이어 보세요. 이동 횟수는 최단 + 2칸까지입니다.</p>\n'
+        '<p class="hero-sub" id="hero-sub">AI가 한 답변에서 함께 언급한 단어로 목표까지 건너가세요. 이동 횟수는 최단 + 2칸까지입니다.</p>\n'
         '<p class="hero-stats" id="hero-stats" hidden></p>\n'
         '</section>\n'
         + static_game_html(today, cats) + '\n'
@@ -501,7 +505,7 @@ def build_home(graph, puzzles, facts, meta):
         "@context": "https://schema.org", "@type": "WebApplication",
         "name": SITE_NAME,
         "url": SITE_URL,
-        "description": "출발 단어에서 목표 단어까지, AI 6곳의 답변에서 실제로 연결된 이웃을 눌러 최소 칸수로 이어 가는 데일리 길찾기 퍼즐.",
+        "description": "AI가 한 답변에서 함께 언급한 단어로 출발 단어에서 목표 단어까지 건너가는 데일리 퍼즐.",
         "applicationCategory": "Game", "operatingSystem": "Any",
         "inLanguage": "ko",
         "offers": {"@type": "Offer", "price": "0", "priceCurrency": "KRW"},
@@ -533,9 +537,9 @@ def build_puzzle_page(graph, puzzles, facts, meta, pz, idx):
         + tutorial_open_button_html() +
         '</div>\n'
         '<h1 class="hero-title" id="hero-title">' + esc(pz["start_name"]) + ' → ' + esc(pz["end_name"]) + '</h1>\n'
-        '<p class="hero-sub" id="hero-sub">' + esc(cats[pz["start_cat"]][1]) + ' 분야의 ' + esc(pz["start_name"])
-        + '에서 ' + esc(cats[pz["end_cat"]][1]) + ' 분야의 ' + esc(pz["end_name"]) + '까지, 이번 주 AI 6곳의 답변에서 실제로 연결된 이웃을 따라 최단 '
-        + str(pz["steps"]) + '칸으로 잇는 퍼즐입니다.</p>\n'
+        '<p class="hero-sub" id="hero-sub">AI 6곳의 답변에서 실제로 이어진 이웃을 눌러 ' + esc(pz["start_name"])
+        + '에서 ' + esc(pz["end_name"]) + '까지 최단 '
+        + str(pz["steps"]) + '칸으로 건너가는 퍼즐입니다. 이동 횟수는 최단 ' + str(pz["steps"]) + '칸 + 2칸 = ' + str(pz["steps"] + 2) + '칸까지입니다.</p>\n'
         '</section>\n'
         + static_game_html(pz, cats) + '\n'
         '<section class="section prose">\n'
@@ -553,8 +557,8 @@ def build_puzzle_page(graph, puzzles, facts, meta, pz, idx):
         '<ol>'
         '<li>출발 단어에서 시작해, 지금 단어와 실제로 연결된 이웃 중 하나를 눌러 한 칸씩 이동합니다. 목록에 없는 단어는 누를 수 없습니다.</li>'
         '<li>이동 횟수는 최단 거리 + 2칸까지입니다. 다 쓰고 목표에 닿지 못하면 그 자리에서 멈춥니다. 뒤로가기 (한 칸)는 이동 횟수 1을 돌려주고, 다시 시작은 언제든 누를 수 있습니다.</li>'
-        '<li>두 단어가 같은 AI 답변에서 함께 언급됐거나, 두 답변이 같은 출처를 인용했으면 연결로 인정합니다. 이웃을 누르면 두 단어의 관계(같은 업종 / 다른 업종 연결 / 같은 출처 인용)와 AI 답변 원문을 관계 카드로 바로 보여 줍니다.</li>'
-        '<li>목표에 닿으면 칸마다 같은 관계 카드와 GenRank 링크(브랜드, 분야, 질문 원문)를 함께 보여 줍니다. 막히면 힌트를 한 번 쓸 수 있고, 포기하고 정답 보기도 있습니다.</li>'
+        '<li>두 단어가 같은 AI 답변에서 함께 언급됐거나, 두 답변이 같은 출처 사이트를 인용했으면 연결로 인정합니다. 이웃을 누르면 두 단어의 관계(AI 답변에 함께 언급 / 같은 출처 사이트 인용)와 AI 답변 원문을 관계 카드로 바로 보여 줍니다.</li>'
+        '<li>목표에 닿으면 칸마다 같은 관계 카드와 GenRank 링크(브랜드, 질문 분야, 질문 원문)를 함께 보여 줍니다. 막히면 힌트를 한 번 쓸 수 있고, 포기하고 정답 보기도 있습니다.</li>'
         '</ol>\n'
         '<p>규칙과 데이터 구조, 필터 기준은 <a href="' + base + 'about/index.html">소개 페이지</a>에 정리했습니다.</p>\n'
         '</section>\n'
@@ -644,7 +648,7 @@ def build_about_page(graph, puzzles, facts, meta):
         '<section class="hero">\n'
         '<p class="eyebrow">소개</p>\n'
         '<h1 class="hero-title">AI 꼬리물기</h1>\n'
-        '<p class="hero-sub">출발 단어에서 목표 단어까지, AI 6곳의 답변에서 실제로 연결된 이웃을 눌러 최소 칸수로 이어 가는 데일리 길찾기 퍼즐입니다. '
+        '<p class="hero-sub">AI가 한 답변에서 함께 언급한 단어로 출발 단어에서 목표 단어까지 건너가는 데일리 퍼즐입니다. '
         '측정 주 ' + WEEK_LABEL + ' (' + WEEK_START + '), 데이터 출처 GenRank.com.</p>\n'
         '</section>\n'
         '<section class="section prose">\n'
@@ -658,8 +662,12 @@ def build_about_page(graph, puzzles, facts, meta):
         '<li><strong>같은 출처를 함께 인용</strong>: 서로 다른 두 답변이 같은 URL을 인용했고, 각 답변에 두 이름이 하나씩 나오면 연결입니다. '
         '블로그, 포털, 커뮤니티, 쇼핑몰, 위키, 유튜브처럼 어디서나 인용되는 일반 플랫폼 도메인은 뺐습니다.</li>'
         '</ul>\n'
+        '<p>관계 카드에는 두 가지 배지가 붙습니다. <code>AI 답변에 함께 언급</code>은 한 질문의 한 AI 답변에 두 이름이 같이 나왔다는 뜻이고, '
+        '<code>같은 출처 사이트 인용 (도메인)</code>은 서로 다른 두 답변이 같은 출처 페이지를 인용했다는 뜻입니다. '
+        '카드 하단의 <code>GenRank 질문 분야</code>는 그 이름이 나온 GenRank 질문의 분류이며, 회사가 실제로 하는 사업 분류가 아닙니다. '
+        '참고: AI가 실제로 한 답변에 함께 언급한 단어를 연결해서, 예상 밖의 분야로 이어질 수 있어요.</p>\n'
         '<p>두 규칙으로 만든 그래프에서 너비 우선 탐색(BFS)으로 최단 경로를 계산합니다. 화면에 "최단 N칸"이라고 적힌 숫자가 이 최단 거리이고, '
-        '이웃을 누르면 그 연결을 만든 답변, 질문, 출처가 관계 카드로 바로 표시되며(같은 업종 / 다른 업종 연결 / 같은 출처 인용, AI 답변 원문의 두 단어 하이라이트), 목표에 닿으면 칸마다 GenRank 브랜드, 분야, 질문 링크와 함께 정리합니다. '
+        '이웃을 누르면 그 연결을 만든 답변, 질문, 출처가 관계 카드로 바로 표시되며(AI 답변에 함께 언급 / 같은 출처 사이트 인용, AI 답변 원문의 두 단어 하이라이트), 목표에 닿으면 칸마다 GenRank 브랜드, 질문 분야, 질문 링크와 함께 정리합니다. '
         '퍼즐 18개 모두 출발과 목표 사이 최단 거리와 칸별 근거가 이번 주 데이터에 있는지 빌드와 검증에서 BFS로 확인합니다.</p>\n'
         '<h2>노이즈 필터</h2>\n'
         '<p>쿠팡, 네이버, 카카오, 구글, 유튜브, 인스타그램, 다음, 아마존 같은 범용 포털/플랫폼 이름과 편의점(CU, GS25, 세븐일레븐, 이마트24), '
@@ -688,7 +696,7 @@ def build_about_page(graph, puzzles, facts, meta):
         '<li>AI가 더 자주, 함께 부른 이름은 품질, 판매, 추천 순위가 아닙니다.</li>'
         '<li>분야를 넘는 연결은 ' + str(c["categories"]) + '개 분야 중 4단계 안에 이어지는 ' + str(facts["facts"][2]["headline"])
         + '에 불과하고, 대부분 두 분야에 함께 나오는 33개 이름에서 나옵니다.</li>'
-        '<li>같은 출처로 이어지는 다리 일부는 여러 업종을 나란히 담은 산업 보고서(KCSI) 한 문서를 여러 질문이 함께 인용해서 생겼습니다. '
+        '<li>같은 출처로 이어지는 다리 일부는 여러 산업 분야를 나란히 담은 산업 보고서(KCSI) 한 문서를 여러 질문이 함께 인용해서 생겼습니다. '
         '같은 문서를 근거로 한 연결이라 인정했지만, 문서 하나의 영향이 크다는 점은 퍼즐을 볼 때 알아 두면 좋습니다.</li>'
         '<li>퍼즐의 출발과 목표 단어는 사람이 고른 뒤 BFS로 최단 거리와 근거를 검증했고, 데이터가 바뀌어 검증에 실패한 쌍은 자동 선택으로 채웁니다.</li>'
         '</ul>\n'

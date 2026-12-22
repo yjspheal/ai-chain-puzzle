@@ -10,8 +10,8 @@ Checks:
   - tutorial: 이케아 with 6 REAL neighbors across 3 categories (아이스크림 및 빙과 / 보험 / 가구),
     3 rules including 최단 거리 + 2칸 move limit, no fake options / no data-correct / no "틀렸",
     clicking an AI-answer neighbor shows the high-readability relation card with
-    같은 업종 / 다른 업종 연결 badge + <mark> highlight of both words,
-    clicking a same-source neighbor shows the 2-row question comparison with shared domain,
+    "AI 답변에 함께 언급" badge + <mark> highlight of both words,
+    clicking a same-source neighbor shows "같은 출처 사이트 인용 (도메인)" badge and 2-row question comparison,
     following 이케아 -> 월드콘 -> 메로나 gives "성공! 2칸 만에 도착 (최단 2칸)"
   - "오늘의 퍼즐 시작하기" closes it, localStorage acp.v3.tutorial = 1, reload does not show it again
   - "놀이 방법" reopens it; Escape / backdrop / 건너뛰기 close it
@@ -26,6 +26,7 @@ Checks:
   - no console errors / page errors / failed requests
   - no horizontal overflow at 1280x800 and 390x844
   - no middle dot (·) in our UI copy (GenRank quotes / names are exempt)
+  - no industry wording (업종) anywhere in the UI copy or generated HTML/JS/CSS
   - internal link check (href/src) and HTTP status for every page
   - screenshots: desktop_tutorial.png, desktop_play_hop.png, desktop_gameover.png,
     desktop_result.png, mobile_play_hop.png (+ extras)
@@ -111,22 +112,11 @@ def bfs_validate(puzzles, graph, evidence):
 
 def expected_badge(graph, a, b, kind, domain):
     """Same rule as relBadgesHTML in app.js, from the real snapshot."""
-    na, nb = graph["nodes"][a], graph["nodes"][b]
-    cats = graph["cats"]
-    shared = [cats[c][1] for c in na[3] if c in nb[3]]
-    rel = ("같은 업종 (" + ", ".join(shared) + ")") if shared else (
-        "다른 업종 연결 (" + cats[na[2]][1] + " → " + cats[nb[2]][1] + ")")
     out = []
     if kind & 1:
-        out.append(rel + " / AI 답변 함께 언급")
+        out.append("AI 답변에 함께 언급")
     if kind & 2:
-        if kind & 1:
-            out.append("같은 출처 인용 (" + domain + ")")
-        elif shared:
-            out.append(rel + " / 같은 출처 인용 (" + domain + ")")
-        else:
-            out.append("같은 출처 인용 (" + domain + ") / 두 업종이 한 글에 등장 (" +
-                       cats[na[2]][1] + " → " + cats[nb[2]][1] + ")")
+        out.append("같은 출처 사이트 인용 (" + domain + ")")
     return out
 
 
@@ -157,6 +147,7 @@ def main():
         "overflow": [], "links_checked": 0, "links_broken": [], "shots": [],
         "tutorial": {}, "tutorial_data_check": {}, "move_limit": {}, "game": {},
         "static_html": {}, "middle_dot_pages": [], "middle_dot_raw_files": [],
+        "upjong_pages": [], "upjong_raw_files": [], "badge_checks": {},
     }
 
     def attach(page, tag):
@@ -189,6 +180,34 @@ def main():
         if res:
             report["middle_dot_pages"].append({"tag": tag, "hits": res[:5]})
         return res
+
+    # industry wording (업종) in our own UI copy only: skip GenRank quotes
+    def upjong_in_chrome(page, tag):
+        res = page.evaluate("""() => {
+            const skipSel = 'script, style, blockquote, .rel-quote';
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+            const hits = [];
+            let node;
+            while ((node = walker.nextNode())) {
+                if (!node.nodeValue || node.nodeValue.indexOf('업종') === -1) continue;
+                const p = node.parentElement;
+                if (!p) continue;
+                if (p.closest(skipSel)) continue;
+                hits.push(node.nodeValue.trim().slice(0, 80));
+            }
+            return hits;
+        }""")
+        if res:
+            report["upjong_pages"].append({"tag": tag, "hits": res[:5]})
+        return res
+
+    def badges_expected(a_name, b_name, domain_override=None):
+        ia = [i for i, n in enumerate(nodes) if n[0] == a_name][0]
+        ib = [i for i, n in enumerate(nodes) if n[0] == b_name][0]
+        k = kindmap.get((min(ia, ib), max(ia, ib)), 0)
+        ev = evidence["e"].get("%d-%d" % (min(ia, ib), max(ia, ib))) or [[], []]
+        dom = domain_override or (evidence["urls"][ev[1][0][4]][2] if ev[1] else "")
+        return expected_badge(graph, ia, ib, k, dom)
 
     def tut_fit(page):
         return page.evaluate("""() => {
@@ -345,6 +364,8 @@ def main():
         t["sim_path"] = page.inner_text("#tut-path")
         t["sim_ev_visible"] = page.locator("#tut-ev").is_visible()
         t["sim_card"] = card_info(page, "#tut-ev")
+        report["badge_checks"]["tutorial_ikea_simons"] = {"got": t["sim_card"]["badges"], "expected": badges_expected("이케아", "시몬스")}
+        upjong_in_chrome(page, "desktop-tutorial-sim")
         t["sim_msg"] = page.inner_text("#tut-msg")
         t["sim_back_visible"] = page.locator('#tutorial [data-tut="back"]').is_visible()
         t["sim_overflow"] = overflow(page, "desktop-tutorial-sim")
@@ -365,6 +386,8 @@ def main():
         time.sleep(0.25)
         t["hy_path"] = page.inner_text("#tut-path")
         t["hy_card"] = card_info(page, "#tut-ev")
+        report["badge_checks"]["tutorial_ikea_hyundai"] = {"got": t["hy_card"]["badges"], "expected": badges_expected("이케아", "현대해상")}
+        upjong_in_chrome(page, "desktop-tutorial-hy")
         t["hy_overflow"] = overflow(page, "desktop-tutorial-hy")
         dot_in_chrome(page, "desktop-tutorial-hy")
         f = os.path.join(out, "desktop_tutorial_src.png")
@@ -379,6 +402,8 @@ def main():
         t["mid_path"] = page.inner_text("#tut-path")
         t["mid_ev_visible"] = page.locator("#tut-ev").is_visible()
         t["mid_card"] = card_info(page, "#tut-ev")
+        report["badge_checks"]["tutorial_ikea_worldcone"] = {"got": t["mid_card"]["badges"], "expected": badges_expected("이케아", "월드콘")}
+        upjong_in_chrome(page, "desktop-tutorial-mid")
         t["mid_target_options"] = page.locator("#tutorial .tut-opt.is-target").all_inner_texts()
         t["mid_msg"] = page.inner_text("#tut-msg")
         t["mid_overflow"] = overflow(page, "desktop-tutorial-mid")
@@ -388,6 +413,22 @@ def main():
         page.screenshot(path=f)
         report["shots"].append(f)
 
+        # named evidence shot: new badge + caution note in one desktop frame
+        page.evaluate("""() => {
+            const ov = document.querySelector('#tutorial');
+            const note = document.querySelector('#tutorial .tut-note');
+            ov.scrollTop += (note.getBoundingClientRect().top - ov.getBoundingClientRect().top) - 10;
+        }""")
+        time.sleep(0.2)
+        t["ikea_card_frame"] = page.evaluate("""() => {
+            const r = s => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return {top: Math.round(b.top), bottom: Math.round(b.bottom)}; };
+            return {vh: window.innerHeight, note: r('#tutorial .tut-note'), badge: r('#tut-ev .rel-badge'), card: r('#tut-ev'), scrollTop: document.querySelector('#tutorial').scrollTop};
+        }""")
+        f = os.path.join(out, "desktop_tutorial_ikea_card.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        page.evaluate("() => { const ov = document.querySelector('#tutorial'); ov.scrollTop = 0; }")
+        time.sleep(0.15)
         page.click('#tutorial [data-tut-node="%d"]' % goal_id)
         time.sleep(0.25)
         t["success_text"] = page.inner_text("#tut-result")
@@ -498,6 +539,7 @@ def main():
         g["hop1_ep"] = ep_info(page)
         g["hop1_pathbar"] = page.inner_text(".pathbar")
         g["hop1_card"] = card_info(page, "#last-ev")
+        report["badge_checks"]["p01_hop1"] = {"got": g["hop1_card"]["badges"], "expected": badges_expected(path_names[0], path_names[1])}
         g["hop1_undo_enabled"] = not page.locator('[data-action="undo"]').is_disabled()
         scroll_to_game(page)
         overflow(page, "desktop-hop1")
@@ -522,6 +564,7 @@ def main():
         time.sleep(0.2)
         g["hop2_ep"] = ep_info(page)
         g["hop2_card"] = card_info(page, "#last-ev")
+        report["badge_checks"]["p01_hop2"] = {"got": g["hop2_card"]["badges"], "expected": badges_expected(path_names[1], path_names[2])}
         overflow(page, "desktop-hop2")
         f = os.path.join(out, "desktop_play_hop2.png")
         page.screenshot(path=f)
@@ -762,7 +805,17 @@ def main():
         page.click('#tutorial [data-tut-node="%d"]' % mid_id)
         time.sleep(0.25)
         t["mobile_mid_card"] = card_info(page, "#tut-ev")
+        report["badge_checks"]["mobile_tutorial_ikea_worldcone"] = {"got": t["mobile_mid_card"]["badges"], "expected": badges_expected("이케아", "월드콘")}
         t["mobile_mid_overflow"] = overflow(page, "mobile-tutorial-mid")
+        upjong_in_chrome(page, "mobile-tutorial-mid")
+        # same composition as the mobile screen the user sent: relation card + bottom actions
+        page.evaluate("() => { const ov = document.querySelector('#tutorial'); ov.scrollTop = ov.scrollHeight; }")
+        time.sleep(0.2)
+        f = os.path.join(out, "mobile_tutorial_ikea_card.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        page.evaluate("() => { const ov = document.querySelector('#tutorial'); ov.scrollTop = 0; }")
+        time.sleep(0.15)
         page.click('#tutorial [data-tut-node="%d"]' % goal_id)
         time.sleep(0.25)
         t["mobile_success_text"] = page.inner_text("#tut-result")
@@ -918,15 +971,24 @@ def main():
     idx_html = fetch(urljoin(base, "index.html"))
     p02_html = fetch(urljoin(base, "puzzles/p02/index.html"))
     p01_html = fetch(urljoin(base, "puzzles/p01/index.html"))
+    about_html = fetch(urljoin(base, "about/index.html"))
+    facts_html = fetch(urljoin(base, "facts/index.html"))
+    appjs_txt = open(os.path.join(ROOT, "docs", "assets", "app.js"), encoding="utf-8").read()
     report["static_html"] = {
         "index_has_tutorial": 'id="tutorial"' in idx_html,
         "index_has_tut_data": 'id="tut-data"' in idx_html,
         "index_has_open_button": 'data-action="open-tutorial"' in idx_html,
         "index_has_tut_start": "이케아" in idx_html,
         "index_has_no_data_correct": "data-correct" not in idx_html,
+        "index_has_new_hero": "AI가 한 답변에서 함께 언급한 단어로 목표까지 건너가세요" in idx_html,
+        "index_has_caution": "참고: AI가 실제로 한 답변에 함께 언급한 단어를 연결해서, 예상 밖의 분야로 이어질 수 있어요." in idx_html,
+        "index_has_ikea_example": "700원 소프트 콘 덕분에 가구 브랜드 이케아가" in idx_html,
         "p02_has_tutorial": 'id="tutorial"' in p02_html,
         "p01_has_move_limit": ("남은 이동 6칸" in p01_html and "현재 0 / 최대 6칸" in p01_html and "최단 4칸" in p01_html),
-        "p01_has_gameover_text": ("아쉽지만 이동 횟수를 다 썼어요" in open(os.path.join(ROOT, "docs", "assets", "app.js"), encoding="utf-8").read()),
+        "p01_has_gameover_text": ("아쉽지만 이동 횟수를 다 썼어요" in appjs_txt),
+        "appjs_has_new_badges": ("AI 답변에 함께 언급" in appjs_txt and "같은 출처 사이트 인용 (" in appjs_txt and "GenRank 질문 분야" in appjs_txt),
+        "no_upjong_in_appjs": "업종" not in appjs_txt,
+        "no_upjong_in_pages": all("업종" not in x for x in (idx_html, p02_html, p01_html, about_html, facts_html)),
     }
     docs_root = os.path.join(ROOT, "docs")
     for dp, _dn, fn in os.walk(docs_root):
@@ -940,6 +1002,8 @@ def main():
                 txt = re.sub(r'<script type="application/json" id="tut-data">.*?</script>', "", txt, flags=re.S)
                 if "·" in txt:
                     report["middle_dot_raw_files"].append(os.path.relpath(p, ROOT))
+                if "업종" in txt:
+                    report["upjong_raw_files"].append(os.path.relpath(p, ROOT))
 
     # ---------- internal link check ----------
     pages = ["index.html", "puzzles/index.html", "facts/index.html", "about/index.html"] + \
@@ -980,6 +1044,9 @@ def main():
     print("small_touch_targets:", report.get("small_touch_targets", [])[:10], "hop:", report.get("small_touch_targets_hop", [])[:10])
     print("middle_dot_pages:", report["middle_dot_pages"])
     print("middle_dot_raw_files:", report["middle_dot_raw_files"])
+    print("upjong_pages:", report["upjong_pages"])
+    print("upjong_raw_files:", report["upjong_raw_files"])
+    print("badge_checks:", json.dumps(report["badge_checks"], ensure_ascii=False, indent=1))
 
 
 if __name__ == "__main__":

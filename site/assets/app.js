@@ -182,12 +182,12 @@
       if (eb) eb.textContent = '오늘의 퍼즐';
       if (dt) dt.textContent = todayLabel();
       if (t) t.textContent = P.start_name + '에서 ' + P.end_name + '까지';
-      if (sub) sub.textContent = '출발 단어에서 목표 단어까지, 지금 단어와 실제로 연결된 이웃을 눌러 최소 칸수로 이어 보세요. 이동 횟수는 최단 + 2칸까지입니다.';
+      if (sub) sub.textContent = 'AI가 한 답변에서 함께 언급한 단어로 목표까지 건너가세요. 이동 횟수는 최단 + 2칸까지입니다.';
     } else if (mode === 'puzzle' && P) {
       if (eb) eb.textContent = '퍼즐 ' + P.id + ' / 최단 ' + P.steps + '칸';
       if (dt) dt.textContent = '';
       if (t) t.textContent = P.start_name + ' → ' + P.end_name;
-      if (sub) sub.textContent = catName(P.start_cat) + ' 분야의 ' + P.start_name + '에서 ' + catName(P.end_cat) + ' 분야의 ' + P.end_name + '까지, 이번 주 AI 6곳의 답변을 따라 최단 ' + P.steps + '칸으로 잇는 퍼즐입니다. 이동 횟수는 최단 ' + P.steps + '칸 + 2칸 = ' + (P.steps + 2) + '칸까지입니다.';
+      if (sub) sub.textContent = 'AI 6곳의 답변에서 실제로 이어진 이웃을 눌러 ' + P.start_name + '에서 ' + P.end_name + '까지 최단 ' + P.steps + '칸으로 건너갑니다. 이동 횟수는 최단 ' + P.steps + '칸 + 2칸 = ' + (P.steps + 2) + '칸까지입니다.';
     } else if (mode === 'free' && P) {
       if (eb) eb.textContent = '자유 모드';
       if (dt) dt.textContent = '직접 고른 두 단어';
@@ -313,24 +313,16 @@
     };
   }
 
-  // concrete one-line relation badges from verified data only (same category / different category / same source)
+  // honest one-line relation badges from verified data only
+  // (same AI answer mention / same source site citation). No industry claims.
   function relBadgesHTML(d) {
-    var same = d.shared && d.shared.length > 0;
-    var rel = same ? ('같은 업종 (' + d.shared.join(', ') + ')')
-                   : ('다른 업종 연결 (' + d.a.cat + ' → ' + d.b.cat + ')');
     var out = [];
     var dom = (d.b_records[0] && d.b_records[0].domain) || '';
     if (d.kind & 1) {
-      out.push('<span class="rel-badge">' + esc(rel) + ' / AI 답변 함께 언급</span>');
+      out.push('<span class="rel-badge">AI 답변에 함께 언급</span>');
     }
     if (d.kind & 2) {
-      if (d.kind & 1) {
-        out.push('<span class="rel-badge rel-badge-src">같은 출처 인용 (' + esc(dom) + ')</span>');
-      } else if (same) {
-        out.push('<span class="rel-badge">' + esc(rel) + ' / 같은 출처 인용 (' + esc(dom) + ')</span>');
-      } else {
-        out.push('<span class="rel-badge">같은 출처 인용 (' + esc(dom) + ') / 두 업종이 한 글에 등장 (' + esc(d.a.cat) + ' → ' + esc(d.b.cat) + ')</span>');
-      }
+      out.push('<span class="rel-badge rel-badge-src">같은 출처 사이트 인용 (' + esc(dom) + ')</span>');
     }
     if (!out.length) out.push('<span class="rel-badge">연결 근거</span>');
     return out.join('');
@@ -350,7 +342,7 @@
     }).join('');
     return '<div class="rel-links">' +
       '<span class="rel-link-set"><span class="rel-lk-label">GenRank 브랜드</span><span class="rel-pills">' + brands + '</span></span>' +
-      '<span class="rel-link-set"><span class="rel-lk-label">GenRank 분야</span><span class="rel-pills">' + cats + '</span></span>' +
+      '<span class="rel-link-set"><span class="rel-lk-label">GenRank 질문 분야</span><span class="rel-pills">' + cats + '</span></span>' +
       (qs ? '<span class="rel-link-set"><span class="rel-lk-label">GenRank 질문</span><span class="rel-pills">' + qs + '</span></span>' : '') +
       '<span class="rel-week">측정 주 ' + esc(d.week) + '</span>' +
       '</div>';
@@ -385,7 +377,7 @@
       }
       Ar.forEach(function (r) {
         if (r === mainA) return;
-        out.push('<p class="rel-meta rel-meta-extra"><span class="rel-tag">같은 AI 답변</span>' +
+        out.push('<p class="rel-meta rel-meta-extra"><span class="rel-tag">AI 답변에 함께 언급</span>' +
           '<a class="rel-q" href="' + esc(r.qu) + '" target="_blank" rel="noopener">' + esc(r.q) + '</a>' +
           '<span class="rel-model">' + esc(r.model) + '</span></p>');
         if (r.quote) out.push('<blockquote class="rel-quote rel-quote-extra">' + highlightQuote(r.quote, [d.a.name, d.b.name]) + '</blockquote>');
@@ -397,7 +389,7 @@
 
     Br.forEach(function (b) {
       out.push('<div class="rel-src">' +
-        '<div class="rel-src-head"><span class="rel-tag">같은 출처 인용</span>' +
+        '<div class="rel-src-head"><span class="rel-tag">같은 출처 사이트 인용</span>' +
         '<a class="rel-domain" href="' + esc(b.url) + '" target="_blank" rel="noopener nofollow">' + esc(b.domain) + '</a></div>' +
         '<div class="rel-cmp">' +
         '<div class="rel-cmp-row"><span class="rel-cmp-k">질문 1</span><a class="rel-q" href="' + esc(b.q1u) + '" target="_blank" rel="noopener">' + esc(b.q1) + '</a><span class="rel-model">' + esc(b.m1) + '</span></div>' +
@@ -435,9 +427,9 @@
   // ---------- neighbor list ----------
   function kindLabel(mask) {
     var a = mask & 1, b = mask & 2;
-    if (a && b) return '같은 AI 답변, 같은 출처';
-    if (a) return '같은 AI 답변';
-    if (b) return '같은 출처';
+    if (a && b) return 'AI 답변에 함께, 같은 출처';
+    if (a) return 'AI 답변에 함께';
+    if (b) return '같은 출처 사이트';
     return '';
   }
   function neighborList(cur) {
@@ -554,6 +546,7 @@
       '</div></div>' +
       hintBoxHTML() + lastEvHTML() +
       '<p class="board-guide">지금 단어에 실제로 연결된 이웃만 보여 줍니다. 누르면 한 칸 이동하고 두 단어의 관계 카드가 표시됩니다. 이동 횟수는 최단 + 2칸까지입니다.</p>' +
+      '<p class="board-note">참고: AI가 실제로 한 답변에 함께 언급한 단어를 연결해서, 예상 밖의 분야로 이어질 수 있어요.</p>' +
       '<div class="tools">' +
       '<label class="search"><span class="search-label">이웃 찾기</span><input type="search" id="nb-search" value="' + esc(nv.q) + '" placeholder="이름으로 빨리 찾기" autocomplete="off" aria-label="이웃 이름으로 찾기"></label>' +
       '<span class="tools-count" id="tools-count"></span>' +
@@ -561,8 +554,8 @@
       '<div class="nv-filters">' +
       '<div class="nv-seg" role="group" aria-label="연결 유형">' +
       '<button type="button" class="nv-kind" data-action="nv-kind" data-kind="all" aria-pressed="' + (nv.kind === 'all') + '">전체</button>' +
-      '<button type="button" class="nv-kind" data-action="nv-kind" data-kind="a" aria-pressed="' + (nv.kind === 'a') + '">같은 AI 답변</button>' +
-      '<button type="button" class="nv-kind" data-action="nv-kind" data-kind="b" aria-pressed="' + (nv.kind === 'b') + '">같은 출처</button>' +
+      '<button type="button" class="nv-kind" data-action="nv-kind" data-kind="a" aria-pressed="' + (nv.kind === 'a') + '">AI 답변에 함께</button>' +
+      '<button type="button" class="nv-kind" data-action="nv-kind" data-kind="b" aria-pressed="' + (nv.kind === 'b') + '">같은 출처 사이트</button>' +
       '</div>' +
       '<button type="button" class="btn btn-sm nv-sort" id="nv-sort" data-action="nv-sort">' + (nv.sort === 'name' ? '가나다순' : '연결 강도순') + '</button>' +
       '</div>' +
@@ -1047,9 +1040,7 @@
     if (msg) {
       if (cur === TUTD.start) {
         var opts = TUTD.adj[String(TUTD.start)] || [];
-        var cats = [];
-        opts.forEach(function (id) { var c = nodes[String(id)].cat; if (cats.indexOf(c) === -1) cats.push(c); });
-        msg.textContent = nodes[String(TUTD.start)].name + '와 실제로 연결된 이웃 ' + opts.length + '개입니다. ' + cats.join(', ') + ' 분야가 모두 실제로 이어져 있습니다. 하나를 눌러 관계 카드를 보세요.';
+        msg.textContent = nodes[String(TUTD.start)].name + '와 실제로 연결된 이웃 ' + opts.length + '개입니다. 하나를 눌러 관계 카드를 보세요.';
       } else if (cur === goal) {
         msg.textContent = '';
       } else if ((TUTD.adj[String(cur)] || []).indexOf(goal) !== -1) {
