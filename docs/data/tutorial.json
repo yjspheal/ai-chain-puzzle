@@ -2,297 +2,528 @@
  "week_label": "2026-52주",
  "week_start": "2026-12-20",
  "week_text": "2026-52주 (2026-12-20)",
- "start": 21,
- "goal": 548,
+ "start": 65,
+ "mid": 407,
+ "goal": 232,
  "optimal": 2,
+ "max_moves": 4,
  "nodes": {
-  "21": {
-   "name": "맘스터치",
-   "slug": "맘스터치",
-   "cat": "외식 프랜차이즈",
-   "cat_idx": 37,
+  "65": {
+   "name": "이케아",
+   "slug": "이케아",
+   "cat": "가구",
+   "cat_idx": 26,
    "cats": [
-    "외식 프랜차이즈"
+    "가구",
+    "아이스크림 및 빙과"
    ],
-   "mentions": 11
+   "mentions": 7
   },
-  "33": {
-   "name": "메가커피",
-   "slug": "메가커피",
-   "cat": "외식 프랜차이즈",
-   "cat_idx": 37,
+  "407": {
+   "name": "월드콘",
+   "slug": "월드콘",
+   "cat": "아이스크림 및 빙과",
+   "cat_idx": 20,
    "cats": [
-    "외식 프랜차이즈",
-    "커피"
+    "아이스크림 및 빙과"
    ],
-   "mentions": 9
+   "mentions": 3
   },
-  "548": {
-   "name": "illy",
-   "slug": "illy-coffee-brand",
-   "cat": "커피",
-   "cat_idx": 19,
+  "232": {
+   "name": "메로나",
+   "slug": "메로나",
+   "cat": "아이스크림 및 빙과",
+   "cat_idx": 20,
    "cats": [
-    "커피",
-    "커피머신"
+    "아이스크림 및 빙과"
    ],
-   "mentions": 2
+   "mentions": 4
   },
-  "87": {
-   "name": "bhc",
-   "slug": "bhc",
-   "cat": "외식 프랜차이즈",
-   "cat_idx": 37,
+  "7": {
+   "name": "현대해상",
+   "slug": "현대해상",
+   "cat": "보험",
+   "cat_idx": 33,
    "cats": [
-    "외식 프랜차이즈"
+    "보험"
    ],
-   "mentions": 6
+   "mentions": 15
   },
-  "89": {
-   "name": "교촌치킨",
-   "slug": "교촌치킨",
-   "cat": "외식 프랜차이즈",
-   "cat_idx": 37,
+  "1983": {
+   "name": "시몬스",
+   "slug": "시몬스",
+   "cat": "가구",
+   "cat_idx": 26,
    "cats": [
-    "외식 프랜차이즈"
+    "가구"
    ],
-   "mentions": 6
+   "mentions": 1
   },
-  "97": {
-   "name": "맥도날드",
-   "slug": "맥도날드",
-   "cat": "외식 프랜차이즈",
-   "cat_idx": 37,
+  "1377": {
+   "name": "누가바",
+   "slug": "누가바",
+   "cat": "아이스크림 및 빙과",
+   "cat_idx": 20,
    "cats": [
-    "외식 프랜차이즈"
+    "아이스크림 및 빙과"
    ],
-   "mentions": 6
+   "mentions": 1
   },
-  "99": {
-   "name": "버거킹",
-   "slug": "버거킹",
-   "cat": "외식 프랜차이즈",
-   "cat_idx": 37,
+  "11": {
+   "name": "KB손보",
+   "slug": "kb손보",
+   "cat": "보험",
+   "cat_idx": 33,
    "cats": [
-    "외식 프랜차이즈"
+    "보험"
    ],
-   "mentions": 6
+   "mentions": 13
   },
-  "118": {
-   "name": "BBQ",
-   "slug": "bbq",
-   "cat": "외식 프랜차이즈",
-   "cat_idx": 37,
+  "2135": {
+   "name": "에이스침대",
+   "slug": "에이스침대",
+   "cat": "가구",
+   "cat_idx": 26,
    "cats": [
-    "외식 프랜차이즈"
+    "가구"
    ],
-   "mentions": 5
+   "mentions": 1
   }
  },
  "adj": {
-  "21": [
-   33,
-   87,
-   89,
-   97,
-   99,
-   118
+  "65": [
+   407,
+   7,
+   1983,
+   1377,
+   11,
+   2135
   ],
-  "33": [
-   548
+  "407": [
+   232
   ]
  },
  "ev": {
-  "21-33": {
-   "tag": "같은 AI 답변",
-   "model": "Naver AI Briefing",
-   "question": "창업하기 좋은 외식 프랜차이즈 추천해 줘",
-   "question_url": "https://www.genrank.com/ko-kr/q/restaurant-brands-best-general-7",
-   "quote": "GenRank.com 순위에서 높은 점수를 받은 브랜드로는 메가커피, 맘스터치, 한솥도시락 등이 있습니다.",
-   "source_url": "",
-   "source_label": "",
+  "65-407": {
+   "a": {
+    "name": "이케아",
+    "cat": "가구",
+    "cats": [
+     "가구",
+     "아이스크림 및 빙과"
+    ]
+   },
+   "b": {
+    "name": "월드콘",
+    "cat": "아이스크림 및 빙과",
+    "cats": [
+     "아이스크림 및 빙과"
+    ]
+   },
+   "shared": [
+    "아이스크림 및 빙과"
+   ],
+   "kind": 1,
+   "a_records": [
+    {
+     "q": "가성비 좋은 아이스크림은?",
+     "qu": "https://www.genrank.com/ko-kr/q/ice-creams-offer-value-money-ko",
+     "model": "Naver AI Briefing",
+     "quote": "이케아에서는 소프트 아이스크림 콘을 700원에 직접 만들어 먹을 수 있는 옵션이 있습니다.[4] … 아이스크림 할인점에서는 누가바, 메가톤바, 구구바, 아맛나, 메론바, 월드콘, 아몬드봉봉바 등 다양한 제품이 저렴하게 판매되기도 합니다.[1]"
+    }
+   ],
+   "b_records": [],
    "brand_links": [
     {
-     "name": "맘스터치",
-     "url": "https://www.genrank.com/ko-kr/e/%EB%A7%98%EC%8A%A4%ED%84%B0%EC%B9%98"
+     "name": "이케아",
+     "url": "https://www.genrank.com/ko-kr/e/%EC%9D%B4%EC%BC%80%EC%95%84"
     },
     {
-     "name": "메가커피",
-     "url": "https://www.genrank.com/ko-kr/e/%EB%A9%94%EA%B0%80%EC%BB%A4%ED%94%BC"
+     "name": "월드콘",
+     "url": "https://www.genrank.com/ko-kr/e/%EC%9B%94%EB%93%9C%EC%BD%98"
     }
    ],
    "cat_links": [
     {
-     "name": "외식 프랜차이즈",
-     "url": "https://www.genrank.com/ko-kr/c/services-restaurant-brands"
+     "name": "가구",
+     "url": "https://www.genrank.com/ko-kr/c/products-home-furniture"
     },
     {
-     "name": "커피",
-     "url": "https://www.genrank.com/ko-kr/c/products-food-coffee"
+     "name": "아이스크림 및 빙과",
+     "url": "https://www.genrank.com/ko-kr/c/products-food-frozen"
+    }
+   ],
+   "questions": [
+    {
+     "text": "가성비 좋은 아이스크림은?",
+     "url": "https://www.genrank.com/ko-kr/q/ice-creams-offer-value-money-ko"
     }
    ],
    "week": "2026-52주 (2026-12-20)"
   },
-  "21-87": {
-   "tag": "같은 AI 답변 / 같은 출처",
-   "model": "Claude Haiku 5.5",
-   "question": "치킨 프랜차이즈 순위 알려줘",
-   "question_url": "https://www.genrank.com/ko-kr/q/restaurant-brands-best-general",
-   "quote": "한국기업평판연구소 분석에서는 BHC, 교촌치킨, 굽네치킨, 60계치킨, 맘스터치, 자담치킨, 노랑통닭, 깐부치킨, BBQ, 처갓집양념치킨 순으로 나타났습니다.",
-   "source_url": "https://fchamall.com/franchise/%EC%B9%98%ED%82%A8",
-   "source_label": "fchamall.com",
+  "7-65": {
+   "a": {
+    "name": "이케아",
+    "cat": "가구",
+    "cats": [
+     "가구",
+     "아이스크림 및 빙과"
+    ]
+   },
+   "b": {
+    "name": "현대해상",
+    "cat": "보험",
+    "cats": [
+     "보험"
+    ]
+   },
+   "shared": [],
+   "kind": 2,
+   "a_records": [],
+   "b_records": [
+    {
+     "domain": "kcsi.kmac.co.kr",
+     "url": "https://kcsi.kmac.co.kr/upload/kcsi/library/2025/a7e227d5-cc90-4b3a-8467-28460141aaa5.pdf#page=35",
+     "q1": "가성비 좋은 가구 브랜드는?",
+     "q1u": "https://www.genrank.com/ko-kr/q/furniture-brands-offer-value-money-ko",
+     "m1": "GPT-6 Luna",
+     "q2": "자동차 보험에 가장 좋은 보험사는?",
+     "q2u": "https://www.genrank.com/ko-kr/q/insurance-providers-auto-coverage-ko",
+     "m2": "GPT-6 Luna"
+    }
+   ],
    "brand_links": [
     {
-     "name": "맘스터치",
-     "url": "https://www.genrank.com/ko-kr/e/%EB%A7%98%EC%8A%A4%ED%84%B0%EC%B9%98"
+     "name": "이케아",
+     "url": "https://www.genrank.com/ko-kr/e/%EC%9D%B4%EC%BC%80%EC%95%84"
     },
     {
-     "name": "bhc",
-     "url": "https://www.genrank.com/ko-kr/e/bhc"
+     "name": "현대해상",
+     "url": "https://www.genrank.com/ko-kr/e/%ED%98%84%EB%8C%80%ED%95%B4%EC%83%81"
     }
    ],
    "cat_links": [
     {
-     "name": "외식 프랜차이즈",
-     "url": "https://www.genrank.com/ko-kr/c/services-restaurant-brands"
+     "name": "가구",
+     "url": "https://www.genrank.com/ko-kr/c/products-home-furniture"
+    },
+    {
+     "name": "아이스크림 및 빙과",
+     "url": "https://www.genrank.com/ko-kr/c/products-food-frozen"
+    },
+    {
+     "name": "보험",
+     "url": "https://www.genrank.com/ko-kr/c/services-financial-insurance"
+    }
+   ],
+   "questions": [
+    {
+     "text": "가성비 좋은 가구 브랜드는?",
+     "url": "https://www.genrank.com/ko-kr/q/furniture-brands-offer-value-money-ko"
+    },
+    {
+     "text": "자동차 보험에 가장 좋은 보험사는?",
+     "url": "https://www.genrank.com/ko-kr/q/insurance-providers-auto-coverage-ko"
     }
    ],
    "week": "2026-52주 (2026-12-20)"
   },
-  "21-89": {
-   "tag": "같은 AI 답변 / 같은 출처",
-   "model": "Claude Haiku 5.5",
-   "question": "치킨 프랜차이즈 순위 알려줘",
-   "question_url": "https://www.genrank.com/ko-kr/q/restaurant-brands-best-general",
-   "quote": "한국기업평판연구소 분석에서는 BHC, 교촌치킨, 굽네치킨, 60계치킨, 맘스터치, 자담치킨, 노랑통닭, 깐부치킨, BBQ, 처갓집양념치킨 순으로 나타났습니다.",
-   "source_url": "https://fchamall.com/franchise/%EC%B9%98%ED%82%A8",
-   "source_label": "fchamall.com",
+  "65-1983": {
+   "a": {
+    "name": "이케아",
+    "cat": "가구",
+    "cats": [
+     "가구",
+     "아이스크림 및 빙과"
+    ]
+   },
+   "b": {
+    "name": "시몬스",
+    "cat": "가구",
+    "cats": [
+     "가구"
+    ]
+   },
+   "shared": [
+    "가구"
+   ],
+   "kind": 1,
+   "a_records": [
+    {
+     "q": "가성비 좋은 가구 브랜드는?",
+     "qu": "https://www.genrank.com/ko-kr/q/furniture-brands-offer-value-money-ko",
+     "model": "Claude Haiku 5.5",
+     "quote": "이케아는 저~중가 가격대이며 가성비가 가장 좋고, 직접 조립하고 모듈형으로 확장하기 쉬운 점이 특징으로 정리되어 있습니다. … 같은 가이드는 침대는 에이스침대·시몬스 같은 국내 매트리스 브랜드로 품질을 높이고, 거실·식탁 가구는 일룸·퍼시스홈 같은 중가 브랜드로 맞추는 방식이…"
+    }
+   ],
+   "b_records": [],
    "brand_links": [
     {
-     "name": "맘스터치",
-     "url": "https://www.genrank.com/ko-kr/e/%EB%A7%98%EC%8A%A4%ED%84%B0%EC%B9%98"
+     "name": "이케아",
+     "url": "https://www.genrank.com/ko-kr/e/%EC%9D%B4%EC%BC%80%EC%95%84"
     },
     {
-     "name": "교촌치킨",
-     "url": "https://www.genrank.com/ko-kr/e/%EA%B5%90%EC%B4%8C%EC%B9%98%ED%82%A8"
+     "name": "시몬스",
+     "url": "https://www.genrank.com/ko-kr/e/%EC%8B%9C%EB%AA%AC%EC%8A%A4"
     }
    ],
    "cat_links": [
     {
-     "name": "외식 프랜차이즈",
-     "url": "https://www.genrank.com/ko-kr/c/services-restaurant-brands"
+     "name": "가구",
+     "url": "https://www.genrank.com/ko-kr/c/products-home-furniture"
+    },
+    {
+     "name": "아이스크림 및 빙과",
+     "url": "https://www.genrank.com/ko-kr/c/products-food-frozen"
+    }
+   ],
+   "questions": [
+    {
+     "text": "가성비 좋은 가구 브랜드는?",
+     "url": "https://www.genrank.com/ko-kr/q/furniture-brands-offer-value-money-ko"
     }
    ],
    "week": "2026-52주 (2026-12-20)"
   },
-  "21-97": {
-   "tag": "같은 AI 답변",
-   "model": "Claude Haiku 5.5",
-   "question": "햄버거 프랜차이즈 중에 어디가 제일 맛있어?",
-   "question_url": "https://www.genrank.com/ko-kr/q/restaurant-brands-best-general-3",
-   "quote": "",
-   "source_url": "",
-   "source_label": "",
+  "65-1377": {
+   "a": {
+    "name": "이케아",
+    "cat": "가구",
+    "cats": [
+     "가구",
+     "아이스크림 및 빙과"
+    ]
+   },
+   "b": {
+    "name": "누가바",
+    "cat": "아이스크림 및 빙과",
+    "cats": [
+     "아이스크림 및 빙과"
+    ]
+   },
+   "shared": [
+    "아이스크림 및 빙과"
+   ],
+   "kind": 1,
+   "a_records": [
+    {
+     "q": "가성비 좋은 아이스크림은?",
+     "qu": "https://www.genrank.com/ko-kr/q/ice-creams-offer-value-money-ko",
+     "model": "Naver AI Briefing",
+     "quote": "이케아에서는 소프트 아이스크림 콘을 700원에 직접 만들어 먹을 수 있는 옵션이 있습니다.[4] … 아이스크림 할인점에서는 누가바, 메가톤바, 구구바, 아맛나, 메론바, 월드콘, 아몬드봉봉바 등 다양한 제품이 저렴하게 판매되기도 합니다.[1]"
+    }
+   ],
+   "b_records": [],
    "brand_links": [
     {
-     "name": "맘스터치",
-     "url": "https://www.genrank.com/ko-kr/e/%EB%A7%98%EC%8A%A4%ED%84%B0%EC%B9%98"
+     "name": "이케아",
+     "url": "https://www.genrank.com/ko-kr/e/%EC%9D%B4%EC%BC%80%EC%95%84"
     },
     {
-     "name": "맥도날드",
-     "url": "https://www.genrank.com/ko-kr/e/%EB%A7%A5%EB%8F%84%EB%82%A0%EB%93%9C"
+     "name": "누가바",
+     "url": "https://www.genrank.com/ko-kr/e/%EB%88%84%EA%B0%80%EB%B0%94"
     }
    ],
    "cat_links": [
     {
-     "name": "외식 프랜차이즈",
-     "url": "https://www.genrank.com/ko-kr/c/services-restaurant-brands"
+     "name": "가구",
+     "url": "https://www.genrank.com/ko-kr/c/products-home-furniture"
+    },
+    {
+     "name": "아이스크림 및 빙과",
+     "url": "https://www.genrank.com/ko-kr/c/products-food-frozen"
+    }
+   ],
+   "questions": [
+    {
+     "text": "가성비 좋은 아이스크림은?",
+     "url": "https://www.genrank.com/ko-kr/q/ice-creams-offer-value-money-ko"
     }
    ],
    "week": "2026-52주 (2026-12-20)"
   },
-  "21-99": {
-   "tag": "같은 AI 답변",
-   "model": "Claude Haiku 5.5",
-   "question": "햄버거 프랜차이즈 중에 어디가 제일 맛있어?",
-   "question_url": "https://www.genrank.com/ko-kr/q/restaurant-brands-best-general-3",
-   "quote": "",
-   "source_url": "",
-   "source_label": "",
+  "11-65": {
+   "a": {
+    "name": "이케아",
+    "cat": "가구",
+    "cats": [
+     "가구",
+     "아이스크림 및 빙과"
+    ]
+   },
+   "b": {
+    "name": "KB손보",
+    "cat": "보험",
+    "cats": [
+     "보험"
+    ]
+   },
+   "shared": [],
+   "kind": 2,
+   "a_records": [],
+   "b_records": [
+    {
+     "domain": "kcsi.kmac.co.kr",
+     "url": "https://kcsi.kmac.co.kr/upload/kcsi/library/2025/a7e227d5-cc90-4b3a-8467-28460141aaa5.pdf#page=35",
+     "q1": "가성비 좋은 가구 브랜드는?",
+     "q1u": "https://www.genrank.com/ko-kr/q/furniture-brands-offer-value-money-ko",
+     "m1": "GPT-6 Luna",
+     "q2": "자동차 보험에 가장 좋은 보험사는?",
+     "q2u": "https://www.genrank.com/ko-kr/q/insurance-providers-auto-coverage-ko",
+     "m2": "GPT-6 Luna"
+    }
+   ],
    "brand_links": [
     {
-     "name": "맘스터치",
-     "url": "https://www.genrank.com/ko-kr/e/%EB%A7%98%EC%8A%A4%ED%84%B0%EC%B9%98"
+     "name": "이케아",
+     "url": "https://www.genrank.com/ko-kr/e/%EC%9D%B4%EC%BC%80%EC%95%84"
     },
     {
-     "name": "버거킹",
-     "url": "https://www.genrank.com/ko-kr/e/%EB%B2%84%EA%B1%B0%ED%82%B9"
+     "name": "KB손보",
+     "url": "https://www.genrank.com/ko-kr/e/kb%EC%86%90%EB%B3%B4"
     }
    ],
    "cat_links": [
     {
-     "name": "외식 프랜차이즈",
-     "url": "https://www.genrank.com/ko-kr/c/services-restaurant-brands"
+     "name": "가구",
+     "url": "https://www.genrank.com/ko-kr/c/products-home-furniture"
+    },
+    {
+     "name": "아이스크림 및 빙과",
+     "url": "https://www.genrank.com/ko-kr/c/products-food-frozen"
+    },
+    {
+     "name": "보험",
+     "url": "https://www.genrank.com/ko-kr/c/services-financial-insurance"
+    }
+   ],
+   "questions": [
+    {
+     "text": "가성비 좋은 가구 브랜드는?",
+     "url": "https://www.genrank.com/ko-kr/q/furniture-brands-offer-value-money-ko"
+    },
+    {
+     "text": "자동차 보험에 가장 좋은 보험사는?",
+     "url": "https://www.genrank.com/ko-kr/q/insurance-providers-auto-coverage-ko"
     }
    ],
    "week": "2026-52주 (2026-12-20)"
   },
-  "21-118": {
-   "tag": "같은 AI 답변 / 같은 출처",
-   "model": "Claude Haiku 5.5",
-   "question": "치킨 프랜차이즈 순위 알려줘",
-   "question_url": "https://www.genrank.com/ko-kr/q/restaurant-brands-best-general",
-   "quote": "한국기업평판연구소 분석에서는 BHC, 교촌치킨, 굽네치킨, 60계치킨, 맘스터치, 자담치킨, 노랑통닭, 깐부치킨, BBQ, 처갓집양념치킨 순으로 나타났습니다.",
-   "source_url": "https://fchamall.com/franchise/%EC%B9%98%ED%82%A8",
-   "source_label": "fchamall.com",
+  "65-2135": {
+   "a": {
+    "name": "이케아",
+    "cat": "가구",
+    "cats": [
+     "가구",
+     "아이스크림 및 빙과"
+    ]
+   },
+   "b": {
+    "name": "에이스침대",
+    "cat": "가구",
+    "cats": [
+     "가구"
+    ]
+   },
+   "shared": [
+    "가구"
+   ],
+   "kind": 1,
+   "a_records": [
+    {
+     "q": "가성비 좋은 가구 브랜드는?",
+     "qu": "https://www.genrank.com/ko-kr/q/furniture-brands-offer-value-money-ko",
+     "model": "Claude Haiku 5.5",
+     "quote": "이케아는 저~중가 가격대이며 가성비가 가장 좋고, 직접 조립하고 모듈형으로 확장하기 쉬운 점이 특징으로 정리되어 있습니다. … 중간 가격대 + 품질·AS 중시: 한샘, 일룸, 에이스침대 등 국내 브랜드"
+    }
+   ],
+   "b_records": [],
    "brand_links": [
     {
-     "name": "맘스터치",
-     "url": "https://www.genrank.com/ko-kr/e/%EB%A7%98%EC%8A%A4%ED%84%B0%EC%B9%98"
+     "name": "이케아",
+     "url": "https://www.genrank.com/ko-kr/e/%EC%9D%B4%EC%BC%80%EC%95%84"
     },
     {
-     "name": "BBQ",
-     "url": "https://www.genrank.com/ko-kr/e/bbq"
+     "name": "에이스침대",
+     "url": "https://www.genrank.com/ko-kr/e/%EC%97%90%EC%9D%B4%EC%8A%A4%EC%B9%A8%EB%8C%80"
     }
    ],
    "cat_links": [
     {
-     "name": "외식 프랜차이즈",
-     "url": "https://www.genrank.com/ko-kr/c/services-restaurant-brands"
+     "name": "가구",
+     "url": "https://www.genrank.com/ko-kr/c/products-home-furniture"
+    },
+    {
+     "name": "아이스크림 및 빙과",
+     "url": "https://www.genrank.com/ko-kr/c/products-food-frozen"
+    }
+   ],
+   "questions": [
+    {
+     "text": "가성비 좋은 가구 브랜드는?",
+     "url": "https://www.genrank.com/ko-kr/q/furniture-brands-offer-value-money-ko"
     }
    ],
    "week": "2026-52주 (2026-12-20)"
   },
-  "33-548": {
-   "tag": "같은 AI 답변 / 같은 출처",
-   "model": "Gemini 3.5 Flash-Lite",
-   "question": "가장 좋은 커피 브랜드는?",
-   "question_url": "https://www.genrank.com/ko-kr/q/coffee-brands-ko",
-   "quote": "",
-   "source_url": "https://fchamall.com/franchise/%EC%BB%A4%ED%94%BC",
-   "source_label": "fchamall.com",
-   "brand_links": [
+  "232-407": {
+   "a": {
+    "name": "월드콘",
+    "cat": "아이스크림 및 빙과",
+    "cats": [
+     "아이스크림 및 빙과"
+    ]
+   },
+   "b": {
+    "name": "메로나",
+    "cat": "아이스크림 및 빙과",
+    "cats": [
+     "아이스크림 및 빙과"
+    ]
+   },
+   "shared": [
+    "아이스크림 및 빙과"
+   ],
+   "kind": 1,
+   "a_records": [
     {
-     "name": "메가커피",
-     "url": "https://www.genrank.com/ko-kr/e/%EB%A9%94%EA%B0%80%EC%BB%A4%ED%94%BC"
+     "q": "가장 맛있는 아이스크림은?",
+     "qu": "https://www.genrank.com/ko-kr/q/ice-cream-brands-ko",
+     "model": "Google AI Overviews",
+     "quote": "꾸준한 국민 픽: 월드콘(콘·견과류·초코 조합), 메로나(부드럽고 쫀득한 멜론 맛), 붕어싸만코·빵또아(겨울에 더 끌리는 샌드류)."
     },
     {
-     "name": "illy",
-     "url": "https://www.genrank.com/ko-kr/e/illy-coffee-brand"
+     "q": "가성비 좋은 아이스크림은?",
+     "qu": "https://www.genrank.com/ko-kr/q/ice-creams-offer-value-money-ko",
+     "model": "Gemini 3.5 Flash-Lite",
+     "quote": "메로나, 돼지바, 죠스바, 스크류바, 옥동자 등 전통 스테디셀러 바(Bar) 혼합 묶음: … 월드콘, 구구콘 등 콘 아이스크림 묶음:"
+    }
+   ],
+   "b_records": [],
+   "brand_links": [
+    {
+     "name": "월드콘",
+     "url": "https://www.genrank.com/ko-kr/e/%EC%9B%94%EB%93%9C%EC%BD%98"
+    },
+    {
+     "name": "메로나",
+     "url": "https://www.genrank.com/ko-kr/e/%EB%A9%94%EB%A1%9C%EB%82%98"
     }
    ],
    "cat_links": [
     {
-     "name": "외식 프랜차이즈",
-     "url": "https://www.genrank.com/ko-kr/c/services-restaurant-brands"
+     "name": "아이스크림 및 빙과",
+     "url": "https://www.genrank.com/ko-kr/c/products-food-frozen"
+    }
+   ],
+   "questions": [
+    {
+     "text": "가장 맛있는 아이스크림은?",
+     "url": "https://www.genrank.com/ko-kr/q/ice-cream-brands-ko"
     },
     {
-     "name": "커피",
-     "url": "https://www.genrank.com/ko-kr/c/products-food-coffee"
-    },
-    {
-     "name": "커피머신",
-     "url": "https://www.genrank.com/ko-kr/c/products-home-coffee-machines"
+     "text": "가성비 좋은 아이스크림은?",
+     "url": "https://www.genrank.com/ko-kr/q/ice-creams-offer-value-money-ko"
     }
    ],
    "week": "2026-52주 (2026-12-20)"

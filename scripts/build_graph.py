@@ -182,28 +182,114 @@ def name_variants(name):
     return [v.lower() for v in vs if v]
 
 
-def find_snippet(segments, name_a, name_b, limit=130):
-    va, vb = name_variants(name_a), name_variants(name_b)
-    hit = None
-    for seg in segments:
-        low = seg.lower()
-        if any(v in low for v in va) and any(v in low for v in vb):
-            if hit is None or len(seg) < len(hit):
-                hit = seg
-    if hit is None:
+def _mentions(low, variants):
+    out = []
+    for v in variants:
+        p = low.find(v)
+        while p != -1:
+            out.append((p, p + len(v)))
+            p = low.find(v, p + 1)
+    return out
+
+
+def _window_covering(seg, ms, me, limit):
+    """Window of at most `limit` chars that keeps [ms, me) whole, snapped to spaces."""
+    if me - ms > limit:
         return None
-    if len(hit) > limit:
+    pad = limit - (me - ms)
+    start = max(0, ms - pad // 2)
+    end = min(len(seg), start + limit)
+    start = max(0, end - limit)
+    if start > 0:
+        sp = seg.find(" ", start, ms)
+        if sp != -1:
+            start = sp + 1
+    if end < len(seg):
+        sp = seg.rfind(" ", me, end)
+        if sp != -1 and sp > me:
+            end = sp
+    piece = seg[start:end].strip()
+    if start > 0:
+        piece = "…" + piece
+    if end < len(seg):
+        piece = piece + "…"
+    return piece
+
+
+def _cut_around(seg, variants, budget):
+    """At most ~budget chars of seg around the first mention of any variant."""
+    if len(seg) <= budget:
+        return seg
+    low = seg.lower()
+    pos, mlen = None, 0
+    for v in variants:
+        p = low.find(v)
+        if p >= 0 and (pos is None or p < pos):
+            pos, mlen = p, len(v)
+    if pos is None:
+        return seg[:budget].rstrip(" ,") + "…"
+    if budget < mlen:
+        budget = mlen
+    start = max(0, pos - max(0, budget - mlen) // 2 - 8)
+    end = min(len(seg), start + budget)
+    if end - pos < mlen:
+        end = min(len(seg), pos + mlen)
+        start = max(0, end - budget)
+    if start > 0:
+        sp = seg.find(" ", start, pos)
+        if sp != -1:
+            start = sp + 1
+    if end < len(seg):
+        sp = seg.rfind(" ", pos + mlen, end)
+        if sp != -1 and sp > pos + mlen:
+            end = sp
+    piece = seg[start:end].strip()
+    if start > 0:
+        piece = "…" + piece
+    if end < len(seg):
+        piece = piece + "…"
+    return piece
+
+
+def _join_pieces(pa, pb):
+    out = pa + " … " + pb
+    out = re.sub(r"(…\s*){2,}", "… ", out)
+    return re.sub(r"\s+", " ", out).strip()
+
+
+def find_snippet(segments, name_a, name_b, limit=170):
+    """Excerpt from one AI answer that contains both names (highlight-ready).
+
+    Prefers a single sentence with both names; otherwise keeps the closest
+    sentence for each name, cut around the name and joined with an ellipsis.
+    """
+    va, vb = name_variants(name_a), name_variants(name_b)
+    ia = [i for i, s in enumerate(segments) if any(v in s.lower() for v in va)]
+    ib = [i for i, s in enumerate(segments) if any(v in s.lower() for v in vb)]
+    if not ia or not ib:
+        return None
+    common = [i for i in ia if i in set(ib)]
+    if common:
+        hit = min((segments[i] for i in common), key=len)
         low = hit.lower()
-        pos = min([low.find(v) for v in va + vb if low.find(v) >= 0] or [0])
-        start = max(0, pos - limit // 3)
-        end = min(len(hit), start + limit)
-        piece = hit[start:end]
-        if start > 0:
-            piece = "…" + piece[1:]
-        if end < len(hit):
-            piece = piece[:-1] + "…"
-        hit = piece
-    return hit.strip()
+        best = None
+        for a0, a1 in _mentions(low, va):
+            for b0, b1 in _mentions(low, vb):
+                s0, e0 = min(a0, b0), max(a1, b1)
+                if best is None or e0 - s0 < best[1] - best[0]:
+                    best = (s0, e0)
+        if best is not None:
+            win = _window_covering(hit, best[0], best[1], limit)
+            if win:
+                return re.sub(r"\s+", " ", win).strip()
+        bud_a = max(45, (limit - 3) // 2)
+        bud_b = max(45, limit - 3 - bud_a)
+        return _join_pieces(_cut_around(hit, va, bud_a), _cut_around(hit, vb, bud_b))
+    _, i, j = min((abs(i - j) * 1000 + len(segments[i]) + len(segments[j]), i, j)
+                  for i in ia for j in ib)
+    bud_a = max(45, (limit - 3) // 2)
+    bud_b = max(45, limit - 3 - bud_a)
+    return _join_pieces(_cut_around(segments[i], va, bud_a), _cut_around(segments[j], vb, bud_b))
 
 
 # ---------------------------------------------------------------------------
@@ -432,6 +518,8 @@ def finalize(g):
         edge_list.append([min(ia, ib), max(ia, ib), kind])
 
         name_a, name_b = ent[a]["name"], ent[b]["name"]
+        if ia > ib:
+            name_a, name_b = name_b, name_a
         a_ev = []
         seen_q = set()
         # prefer distinct questions, then records that have a snippet

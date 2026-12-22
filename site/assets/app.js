@@ -12,7 +12,7 @@
   var PAGE_PUZZLE = document.body.getAttribute('data-puzzle') || '';
 
   var STORE_KEY = 'acp.v1.records';
-  var TUT_KEY = 'acp.v2.tutorial';
+  var TUT_KEY = 'acp.v3.tutorial';
   var DAY_MS = 86400000;
   var DAY0 = Math.floor(Date.UTC(2026, 11, 22) / DAY_MS); // 2026-12-22 KST
 
@@ -182,17 +182,17 @@
       if (eb) eb.textContent = '오늘의 퍼즐';
       if (dt) dt.textContent = todayLabel();
       if (t) t.textContent = P.start_name + '에서 ' + P.end_name + '까지';
-      if (sub) sub.textContent = '출발 단어에서 목표 단어까지, 지금 단어와 실제로 연결된 이웃을 눌러 최소 칸수로 이어 보세요.';
+      if (sub) sub.textContent = '출발 단어에서 목표 단어까지, 지금 단어와 실제로 연결된 이웃을 눌러 최소 칸수로 이어 보세요. 이동 횟수는 최단 + 2칸까지입니다.';
     } else if (mode === 'puzzle' && P) {
       if (eb) eb.textContent = '퍼즐 ' + P.id + ' / 최단 ' + P.steps + '칸';
       if (dt) dt.textContent = '';
       if (t) t.textContent = P.start_name + ' → ' + P.end_name;
-      if (sub) sub.textContent = catName(P.start_cat) + ' 분야의 ' + P.start_name + '에서 ' + catName(P.end_cat) + ' 분야의 ' + P.end_name + '까지, 이번 주 AI 6곳의 답변을 따라 최단 ' + P.steps + '칸으로 잇는 퍼즐입니다.';
+      if (sub) sub.textContent = catName(P.start_cat) + ' 분야의 ' + P.start_name + '에서 ' + catName(P.end_cat) + ' 분야의 ' + P.end_name + '까지, 이번 주 AI 6곳의 답변을 따라 최단 ' + P.steps + '칸으로 잇는 퍼즐입니다. 이동 횟수는 최단 ' + P.steps + '칸 + 2칸 = ' + (P.steps + 2) + '칸까지입니다.';
     } else if (mode === 'free' && P) {
       if (eb) eb.textContent = '자유 모드';
       if (dt) dt.textContent = '직접 고른 두 단어';
       if (t) t.textContent = P.start_name + '에서 ' + P.end_name + '까지';
-      if (sub) sub.textContent = '임의로 고른 두 단어를 이어 보는 자유 모드입니다. 최단 ' + P.steps + '칸입니다.';
+      if (sub) sub.textContent = '임의로 고른 두 단어를 이어 보는 자유 모드입니다. 최단 ' + P.steps + '칸 / 최대 ' + (P.steps + 2) + '칸입니다.';
     }
   }
 
@@ -209,15 +209,24 @@
       '<p><button type="button" class="btn btn-primary" data-action="retry">다시 불러오기</button></p></div>';
   }
 
-  function endpointsHTML(P, curSteps) {
+  function maxMovesOf(P) { return P.steps + 2; }
+  function remainingMoves() { return Math.max(0, maxMovesOf(S.P) - (S.path.length - 1)); }
+
+  function endpointsHTML(P, curSteps, opts) {
+    opts = opts || {};
     var mode = P.free ? '자유 모드' : (P.id === (CORE && dailyPuzzle(CORE.puzzles) || {}).id ? '오늘의 퍼즐' : '퍼즐 ' + P.id);
-    var now = (typeof curSteps === 'number') ? '현재 이동 ' + curSteps + '칸' : '';
-    return '<div class="endpoints">' +
+    var maxMoves = maxMovesOf(P);
+    var used = (typeof curSteps === 'number') ? curSteps : 0;
+    var remaining = Math.max(0, maxMoves - used);
+    var warn = !opts.noWarn && remaining <= 2;
+    var wc = warn ? ' is-warn' : '';
+    return '<div class="endpoints' + wc + '">' +
       '<div class="endpoint start"><span class="ep-label">출발</span><strong class="ep-name">' + esc(P.start_name) + '</strong><span class="ep-cat">' + esc(catName(P.start_cat)) + '</span></div>' +
       '<div class="ep-arrow" aria-hidden="true">→</div>' +
       '<div class="endpoint end"><span class="ep-label">목표</span><strong class="ep-name">' + esc(P.end_name) + '</strong><span class="ep-cat">' + esc(catName(P.end_cat)) + '</span></div>' +
       '<div class="ep-meta">' +
-      (now ? '<span class="ep-steps" id="ep-progress">' + esc(now) + '</span>' : '') +
+      '<span class="ep-steps' + wc + '" id="ep-progress">남은 이동 ' + remaining + '칸</span>' +
+      '<span class="ep-usage' + wc + '" id="ep-usage">현재 ' + used + ' / 최대 ' + maxMoves + '칸</span>' +
       '<span class="ep-optimal" id="ep-optimal">최단 ' + P.steps + '칸</span>' +
       '<span class="ep-mode">' + esc(mode) + '</span></div>' +
       '</div>';
@@ -235,118 +244,190 @@
     return '<div class="pathbar" aria-label="지금까지 이은 경로">' + out.join('') + '</div>';
   }
 
-  // ---------- evidence rendering ----------
-  function evQuestionLink(qIdx) {
-    var qn = M.questions[qIdx] || ['', ''];
-    return '<a class="ev-q" href="' + qUrl(qn) + '" target="_blank" rel="noopener">' + esc(qn[1]) + '</a>';
+  // ---------- relation (evidence) card ----------
+  function reEsc(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+  function highlightQuote(text, names) {
+    var vs = [];
+    names.forEach(function (nm) {
+      if (!nm) return;
+      vs.push(nm);
+      var base = nm.replace(/\s*\(.*?\)\s*/g, ' ').trim();
+      if (base && base !== nm) vs.push(base);
+    });
+    vs = vs.filter(function (v, i, arr) { return v && arr.indexOf(v) === i; })
+           .sort(function (x, y) { return y.length - x.length; });
+    if (!vs.length) return esc(text);
+    var re = new RegExp('(' + vs.map(reEsc).join('|') + ')', 'gi');
+    return String(text).split(re).map(function (part, i) {
+      return (i % 2 === 1) ? '<mark class="rel-mark">' + esc(part) + '</mark>' : esc(part);
+    }).join('');
   }
 
-  function evBlockHTML(ev) {
-    var A = (ev && ev[0]) || [], B = (ev && ev[1]) || [];
+  // normalized relation payload for one real edge (same shape as docs/data/tutorial.json ev)
+  function edgeRelData(a, b) {
+    var na = M.nodes[a], nb = M.nodes[b];
+    var ev = edgeEv(a, b) || [[], []];
+    var A = ev[0] || [], B = ev[1] || [];
+    var a_records = A.slice(0, 2).map(function (r) {
+      var qn = M.questions[r[0]] || ['', ''];
+      return {
+        q: qn[1], qu: qUrl(qn),
+        model: (M.models[r[1]] || [])[1] || '',
+        quote: (r[2] >= 0 && EVID && EVID.snippets[r[2]]) ? EVID.snippets[r[2]] : ''
+      };
+    });
+    var b_records = B.slice(0, 2).map(function (r) {
+      var u = (EVID && EVID.urls[r[4]]) || ['', '', ''];
+      var qn1 = M.questions[r[0]] || ['', ''], qn2 = M.questions[r[2]] || ['', ''];
+      return {
+        domain: u[2] || u[1] || u[0], url: u[0],
+        q1: qn1[1], q1u: qUrl(qn1), m1: (M.models[r[1]] || [])[1] || '',
+        q2: qn2[1], q2u: qUrl(qn2), m2: (M.models[r[3]] || [])[1] || ''
+      };
+    });
+    var shared = [], seenC = {};
+    na.cats.forEach(function (c) {
+      if (nb.cats.indexOf(c) !== -1 && !seenC[c]) { seenC[c] = true; shared.push(catName(c)); }
+    });
+    var catSet = {}, catLinks = [];
+    na.cats.concat(nb.cats).forEach(function (c) {
+      if (!catSet[c]) { catSet[c] = true; catLinks.push({ name: catName(c), url: catUrl(c) }); }
+    });
+    var qSeen = {}, qs = [];
+    function addQ(text, url) {
+      if (text && !qSeen[url]) { qSeen[url] = true; qs.push({ text: text, url: url }); }
+    }
+    a_records.forEach(function (r) { addQ(r.q, r.qu); });
+    b_records.forEach(function (r) { addQ(r.q1, r.q1u); addQ(r.q2, r.q2u); });
+    return {
+      a: { name: na.name, cat: catName(na.cat), cats: na.cats.map(catName) },
+      b: { name: nb.name, cat: catName(nb.cat), cats: nb.cats.map(catName) },
+      shared: shared,
+      kind: edgeKind(a, b),
+      a_records: a_records, b_records: b_records,
+      brand_links: [{ name: na.name, url: eUrl(na) }, { name: nb.name, url: eUrl(nb) }],
+      cat_links: catLinks,
+      questions: qs.slice(0, 3),
+      week: weekText()
+    };
+  }
+
+  // concrete one-line relation badges from verified data only (same category / different category / same source)
+  function relBadgesHTML(d) {
+    var same = d.shared && d.shared.length > 0;
+    var rel = same ? ('같은 업종 (' + d.shared.join(', ') + ')')
+                   : ('다른 업종 연결 (' + d.a.cat + ' → ' + d.b.cat + ')');
     var out = [];
-    A.forEach(function (r) {
-      var q = r[0], mi = r[1], si = r[2];
-      var mn = (M.models[mi] || [])[1] || '';
-      out.push('<div class="ev ev-a"><span class="ev-tag">같은 AI 답변</span>' +
-        evQuestionLink(q) +
-        '<span class="ev-model">' + esc(mn) + '</span>' +
-        (si >= 0 && EVID.snippets[si] ? '<blockquote>' + esc(EVID.snippets[si]) + '</blockquote>' : '') +
-        '</div>');
-    });
-    B.forEach(function (r) {
-      var q1 = r[0], m1 = r[1], q2 = r[2], m2 = r[3], ui = r[4];
-      var u = (EVID.urls[ui] || ['', '', '']);
-      var mn1 = (M.models[m1] || [])[1] || '', mn2 = (M.models[m2] || [])[1] || '';
-      out.push('<div class="ev ev-b"><span class="ev-tag">같은 출처를 함께 인용</span>' +
-        '<a class="ev-url" href="' + esc(u[0]) + '" target="_blank" rel="noopener nofollow">' + esc(u[2] || u[1]) + '</a>' +
-        '<p>' + evQuestionLink(q1) + ' (' + esc(mn1) + ') 답변과 ' +
-        evQuestionLink(q2) + ' (' + esc(mn2) + ') 답변이 이 출처를 함께 인용했습니다.</p></div>');
-    });
-    if (!out.length) out.push('<div class="ev">근거 기록을 찾지 못했습니다.</div>');
+    var dom = (d.b_records[0] && d.b_records[0].domain) || '';
+    if (d.kind & 1) {
+      out.push('<span class="rel-badge">' + esc(rel) + ' / AI 답변 함께 언급</span>');
+    }
+    if (d.kind & 2) {
+      if (d.kind & 1) {
+        out.push('<span class="rel-badge rel-badge-src">같은 출처 인용 (' + esc(dom) + ')</span>');
+      } else if (same) {
+        out.push('<span class="rel-badge">' + esc(rel) + ' / 같은 출처 인용 (' + esc(dom) + ')</span>');
+      } else {
+        out.push('<span class="rel-badge">같은 출처 인용 (' + esc(dom) + ') / 두 업종이 한 글에 등장 (' + esc(d.a.cat) + ' → ' + esc(d.b.cat) + ')</span>');
+      }
+    }
+    if (!out.length) out.push('<span class="rel-badge">연결 근거</span>');
     return out.join('');
   }
 
-  // one-hop compact evidence card ("방금 이어진 근거")
+  function relLinksHTML(d) {
+    var brands = (d.brand_links || []).map(function (x) {
+      return '<a class="rel-pill" href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.name) + '</a>';
+    }).join('');
+    var cats = (d.cat_links || []).map(function (x) {
+      return '<a class="rel-pill" href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.name) + '</a>';
+    }).join('');
+    var ql = d.questions || [];
+    var qs = ql.map(function (x, i) {
+      var label = (ql.length > 1) ? ('질문 원문 ' + (i + 1)) : '질문 원문';
+      return '<a class="rel-pill" href="' + esc(x.url) + '" target="_blank" rel="noopener">' + label + '</a>';
+    }).join('');
+    return '<div class="rel-links">' +
+      '<span class="rel-link-set"><span class="rel-lk-label">GenRank 브랜드</span><span class="rel-pills">' + brands + '</span></span>' +
+      '<span class="rel-link-set"><span class="rel-lk-label">GenRank 분야</span><span class="rel-pills">' + cats + '</span></span>' +
+      (qs ? '<span class="rel-link-set"><span class="rel-lk-label">GenRank 질문</span><span class="rel-pills">' + qs + '</span></span>' : '') +
+      '<span class="rel-week">측정 주 ' + esc(d.week) + '</span>' +
+      '</div>';
+  }
+
+  function relCardHTML(d, opts) {
+    opts = opts || {};
+    var out = [];
+    var kick = [];
+    if (opts.step) kick.push('<span class="step-no">' + opts.step + '칸</span>');
+    if (opts.kicker) kick.push('<span class="rel-kicker">' + esc(opts.kicker) + '</span>');
+    if (kick.length) out.push('<div class="rel-kicker-row">' + kick.join('') + '</div>');
+    out.push('<header class="rel-head">' +
+      '<span class="rel-word rel-word-a">' + esc(d.a.name) + '</span>' +
+      '<span class="rel-bridge"><span class="rel-badges">' + relBadgesHTML(d) + '</span></span>' +
+      '<span class="rel-arrow" aria-hidden="true">→</span>' +
+      '<span class="rel-word rel-word-b">' + esc(d.b.name) + '</span>' +
+      '</header>');
+
+    var Ar = d.a_records || [], Br = d.b_records || [];
+    var mainA = null;
+    for (var i = 0; i < Ar.length; i++) { if (Ar[i].quote) { mainA = Ar[i]; break; } }
+    if (!mainA && Ar.length) mainA = Ar[0];
+
+    if (mainA) {
+      out.push('<p class="rel-meta"><a class="rel-q" href="' + esc(mainA.qu) + '" target="_blank" rel="noopener">' + esc(mainA.q) + '</a>' +
+        '<span class="rel-model">' + esc(mainA.model) + '</span></p>');
+      if (mainA.quote) {
+        out.push('<blockquote class="rel-quote">' + highlightQuote(mainA.quote, [d.a.name, d.b.name]) + '</blockquote>');
+      } else {
+        out.push('<p class="rel-note">이 답변에서 두 이름이 함께 언급되었습니다. 질문 원문에서 전체 답변을 확인할 수 있습니다.</p>');
+      }
+      Ar.forEach(function (r) {
+        if (r === mainA) return;
+        out.push('<p class="rel-meta rel-meta-extra"><span class="rel-tag">같은 AI 답변</span>' +
+          '<a class="rel-q" href="' + esc(r.qu) + '" target="_blank" rel="noopener">' + esc(r.q) + '</a>' +
+          '<span class="rel-model">' + esc(r.model) + '</span></p>');
+        if (r.quote) out.push('<blockquote class="rel-quote rel-quote-extra">' + highlightQuote(r.quote, [d.a.name, d.b.name]) + '</blockquote>');
+      });
+    } else if (Br.length) {
+      out.push('<p class="rel-meta"><a class="rel-q" href="' + esc(Br[0].q1u) + '" target="_blank" rel="noopener">' + esc(Br[0].q1) + '</a>' +
+        '<a class="rel-domain" href="' + esc(Br[0].url) + '" target="_blank" rel="noopener nofollow">' + esc(Br[0].domain) + '</a></p>');
+    }
+
+    Br.forEach(function (b) {
+      out.push('<div class="rel-src">' +
+        '<div class="rel-src-head"><span class="rel-tag">같은 출처 인용</span>' +
+        '<a class="rel-domain" href="' + esc(b.url) + '" target="_blank" rel="noopener nofollow">' + esc(b.domain) + '</a></div>' +
+        '<div class="rel-cmp">' +
+        '<div class="rel-cmp-row"><span class="rel-cmp-k">질문 1</span><a class="rel-q" href="' + esc(b.q1u) + '" target="_blank" rel="noopener">' + esc(b.q1) + '</a><span class="rel-model">' + esc(b.m1) + '</span></div>' +
+        '<div class="rel-cmp-row"><span class="rel-cmp-k">질문 2</span><a class="rel-q" href="' + esc(b.q2u) + '" target="_blank" rel="noopener">' + esc(b.q2) + '</a><span class="rel-model">' + esc(b.m2) + '</span></div>' +
+        '</div>' +
+        '<p class="rel-src-note">서로 다른 두 질문의 답변이 이 출처를 함께 인용했습니다.</p>' +
+        '</div>');
+    });
+
+    if (!Ar.length && !Br.length) out.push('<p class="rel-note">근거 기록을 찾지 못했습니다.</p>');
+    out.push(relLinksHTML(d));
+    return out.join('');
+  }
+
   function hopEvidenceHTML(a, b) {
-    var na = M.nodes[a], nb = M.nodes[b];
     if (!EVID) {
       return '<div class="ev-line">근거 기록을 불러오지 못했습니다. ' +
         '<button type="button" class="btn btn-sm" data-action="retry-evidence">근거 다시 불러오기</button></div>';
     }
-    var ev = edgeEv(a, b) || [[], []];
-    var A = ev[0] || [], B = ev[1] || [];
-    var parts = [];
-    if (A.length) {
-      var r = A[0];
-      var mn = (M.models[r[1]] || [])[1] || '';
-      parts.push('<div class="ev-line"><span class="ev-tag">같은 AI 답변</span>' +
-        '<span class="ev-model">' + esc(mn) + '</span>' +
-        '<span class="ev-week">측정 주 ' + esc(weekText()) + '</span></div>' +
-        '<p class="ev-line-q">' + evQuestionLink(r[0]) + '</p>' +
-        (r[2] >= 0 && EVID.snippets[r[2]] ? '<blockquote>' + esc(EVID.snippets[r[2]]) + '</blockquote>' : ''));
-    }
-    if (B.length) {
-      var r2 = B[0];
-      var u = EVID.urls[r2[4]] || ['', '', ''];
-      var m2 = (M.models[r2[1]] || [])[1] || '', m3 = (M.models[r2[3]] || [])[1] || '';
-      parts.push('<div class="ev-line"><span class="ev-tag">같은 출처</span>' +
-        '<a class="ev-url" href="' + esc(u[0]) + '" target="_blank" rel="noopener nofollow">' + esc(u[2] || u[1]) + '</a>' +
-        '<span class="ev-model">' + esc(m2) + ', ' + esc(m3) + '</span>' +
-        (A.length ? '' : '<span class="ev-week">측정 주 ' + esc(weekText()) + '</span>') + '</div>' +
-        (A.length ? '' : '<p class="ev-line-q">' + evQuestionLink(r2[0]) + '</p>'));
-    }
-    if (!A.length && !B.length) parts.push('<div class="ev-line">근거 기록을 찾지 못했습니다.</div>');
-
-    var catSet = {};
-    na.cats.concat(nb.cats).forEach(function (c) { catSet[c] = true; });
-    var catLinks = Object.keys(catSet).map(function (c) {
-      return '<a href="' + catUrl(c) + '" target="_blank" rel="noopener">' + esc(catName(c)) + '</a>';
-    }).join(', ');
-    var qSet = {};
-    A.forEach(function (r) { qSet[r[0]] = true; });
-    B.forEach(function (r) { qSet[r[0]] = true; qSet[r[2]] = true; });
-    var qLinks = Object.keys(qSet).slice(0, 2).map(function (qi) {
-      var qn = M.questions[qi] || ['', ''];
-      return '<a href="' + qUrl(qn) + '" target="_blank" rel="noopener">질문 페이지</a>';
-    }).join(' ');
-    parts.push('<div class="ev-links">' +
-      '<span>GenRank 브랜드: <a href="' + eUrl(na) + '" target="_blank" rel="noopener">' + esc(na.name) + '</a> → <a href="' + eUrl(nb) + '" target="_blank" rel="noopener">' + esc(nb.name) + '</a></span>' +
-      '<span>GenRank 분야: ' + catLinks + '</span>' +
-      (qLinks ? '<span>GenRank 질문: ' + qLinks + '</span>' : '') +
-      '<span>측정 주 ' + esc(weekText()) + '</span>' +
-      '</div>');
-    return parts.join('');
+    return relCardHTML(edgeRelData(a, b), {});
   }
 
   function stepsHTML(path) {
     var out = [];
     for (var i = 0; i < path.length - 1; i++) {
       var a = path[i], b = path[i + 1];
-      var na = M.nodes[a], nb = M.nodes[b];
-      var ev = edgeEv(a, b);
-      var catSet = {};
-      na.cats.concat(nb.cats).forEach(function (c) { catSet[c] = true; });
-      var catLinks = Object.keys(catSet).map(function (c) {
-        return '<a href="' + catUrl(c) + '" target="_blank" rel="noopener">' + esc(catName(c)) + '</a>';
-      }).join(', ');
-      var qSet = {};
-      ((ev && ev[0]) || []).forEach(function (r) { qSet[r[0]] = true; });
-      ((ev && ev[1]) || []).forEach(function (r) { qSet[r[0]] = true; qSet[r[2]] = true; });
-      var qLinks = Object.keys(qSet).map(function (qi) {
-        var qn = M.questions[qi] || ['', ''];
-        return '<a href="' + qUrl(qn) + '" target="_blank" rel="noopener">' + esc(qn[1]) + '</a>';
-      }).join(' / ');
-      out.push('<div class="step-card" data-a="' + a + '" data-b="' + b + '">' +
-        '<div class="step-head"><span class="step-no">' + (i + 1) + '칸</span>' +
-        '<span class="step-pair">' + esc(na.name) + '<span class="arrow">→</span>' + esc(nb.name) + '</span></div>' +
-        (EVID ? evBlockHTML(ev) : '<div class="ev">연결 근거를 불러오는 중입니다…</div>') +
-        '<div class="step-links">' +
-        '<span>GenRank 브랜드: <a href="' + eUrl(na) + '" target="_blank" rel="noopener">' + esc(na.name) + '</a> → <a href="' + eUrl(nb) + '" target="_blank" rel="noopener">' + esc(nb.name) + '</a></span> ' +
-        '<span>GenRank 분야: ' + catLinks + '</span>' +
-        (qLinks ? ' <span>GenRank 질문: ' + qLinks + '</span>' : '') +
-        ' <span>측정 주 ' + esc(weekText()) + '</span>' +
-        '</div>' +
-        '</div>');
+      out.push('<article class="step-card rel-card" data-a="' + a + '" data-b="' + b + '">' +
+        (EVID ? relCardHTML(edgeRelData(a, b), { step: i + 1 })
+              : '<div class="rel-kicker-row"><span class="step-no">' + (i + 1) + '칸</span></div><div class="ev">연결 근거를 불러오는 중입니다…</div>') +
+        '</article>');
     }
     return '<div class="steps">' + out.join('') + '</div>';
   }
@@ -437,24 +518,26 @@
     if (sb) sb.textContent = S.nv.sort === 'name' ? '가나다순' : '연결 강도순';
   }
 
+  function hintBoxHTML() {
+    if (!S.hint) return '';
+    var short = S.hint.left < S.hint.remain;
+    return '<div class="hint-box" role="status"><strong>힌트</strong> / 다음 단어는 <strong>' + esc(S.hint.first) +
+      '</strong>로 시작하고 <strong>' + esc(S.hint.cat) + '</strong> 분야입니다. 지금 위치에서 목표까지 최단 ' + S.hint.remain + '칸입니다.' +
+      (short ? ' 남은 이동 ' + S.hint.left + '칸으로는 최단 거리에 닿지 못하니 다시 시작을 눌러 보세요.' : '') + '</div>';
+  }
+
+  function lastEvHTML() {
+    var path = S.path;
+    if (path.length <= 1) return '';
+    var pa = path[path.length - 2], pb = path[path.length - 1];
+    return '<div class="last-ev rel-card is-hop" id="last-ev">' +
+      relCardHTML(edgeRelData(pa, pb), { kicker: '방금 이어진 근거' }) + '</div>';
+  }
+
   function playingHTML() {
     var P = S.P, path = S.path;
     var cur = path[path.length - 1];
     var cn = M.nodes[cur];
-
-    var hint = '';
-    if (S.hint) {
-      hint = '<div class="hint-box" role="status"><strong>힌트</strong> / 다음 단어는 <strong>' + esc(S.hint.first) +
-        '</strong>로 시작하고 <strong>' + esc(S.hint.cat) + '</strong> 분야입니다. 지금 위치에서 목표까지 최단 ' + S.hint.remain + '칸입니다.</div>';
-    }
-
-    var lastEv = '';
-    if (path.length > 1) {
-      var pa = path[path.length - 2], pb = path[path.length - 1];
-      lastEv = '<div class="last-ev" id="last-ev"><div class="last-ev-head"><span class="last-ev-kicker">방금 이어진 근거</span>' +
-        '<span class="last-ev-pair">' + esc(M.nodes[pa].name) + ' → ' + esc(M.nodes[pb].name) + '</span></div>' +
-        hopEvidenceHTML(pa, pb) + '</div>';
-    }
 
     var canUndo = path.length > 1;
     var nv = S.nv;
@@ -465,11 +548,12 @@
       '<span class="board-cat">' + esc(catName(cn.cat)) + (cn.rank ? ' / 이 분야 ' + cn.rank + '위' : '') + ' / AI 답변 ' + cn.mentions + '개에서 언급</span></div>' +
       '<div class="board-actions">' +
       '<button type="button" class="btn btn-quiet btn-sm" data-action="undo"' + (canUndo ? '' : ' disabled') + ' aria-label="한 칸 되돌리기">뒤로가기 (한 칸)</button>' +
+      '<button type="button" class="btn btn-sm" data-action="restart">다시 시작</button>' +
       '<button type="button" class="btn btn-sm" data-action="hint"' + (S.hintUsed ? ' disabled' : '') + '>' + (S.hintUsed ? '힌트 사용함' : '힌트 1회') + '</button>' +
       '<button type="button" class="btn btn-quiet btn-sm" data-action="giveup">포기하고 정답 보기</button>' +
       '</div></div>' +
-      hint + lastEv +
-      '<p class="board-guide">지금 단어에 실제로 연결된 이웃만 보여 줍니다. 누르면 한 칸 이동하고 이어진 근거가 표시됩니다 (같은 AI 답변 또는 같은 출처).</p>' +
+      hintBoxHTML() + lastEvHTML() +
+      '<p class="board-guide">지금 단어에 실제로 연결된 이웃만 보여 줍니다. 누르면 한 칸 이동하고 두 단어의 관계 카드가 표시됩니다. 이동 횟수는 최단 + 2칸까지입니다.</p>' +
       '<div class="tools">' +
       '<label class="search"><span class="search-label">이웃 찾기</span><input type="search" id="nb-search" value="' + esc(nv.q) + '" placeholder="이름으로 빨리 찾기" autocomplete="off" aria-label="이웃 이름으로 찾기"></label>' +
       '<span class="tools-count" id="tools-count"></span>' +
@@ -484,6 +568,36 @@
       '</div>' +
       '<div class="neighbors" id="neighbors"></div>' +
       '<div class="nv-more-wrap" id="nv-more-wrap"></div>' +
+      '</div>';
+  }
+
+  function gameOverHTML() {
+    var P = S.P, path = S.path;
+    var cur = path[path.length - 1];
+    var cn = M.nodes[cur];
+    var locked = neighborList(cur).slice(0, 12).map(function (x) {
+      return '<button type="button" class="neighbor" disabled aria-disabled="true">' +
+        '<span class="nb-name">' + esc(x.name) + '</span>' +
+        '<span class="nb-meta"><span class="nb-cat">' + (x.target ? '목표' : esc(x.cat)) + '</span>' +
+        '<span class="nb-kind">' + esc(kindLabel(x.mask)) + '</span></span></button>';
+    }).join('');
+    return endpointsHTML(P, path.length - 1) + pathbarHTML(P, path) +
+      '<div class="board">' +
+      '<div class="board-head">' +
+      '<div class="board-now"><span class="board-label">지금</span><strong>' + esc(cn.name) + '</strong>' +
+      '<span class="board-cat">' + esc(catName(cn.cat)) + (cn.rank ? ' / 이 분야 ' + cn.rank + '위' : '') + ' / AI 답변 ' + cn.mentions + '개에서 언급</span></div>' +
+      '</div>' +
+      '<div class="gameover" id="gameover" role="alert">' +
+      '<span class="gameover-kicker">이동 횟수 소진</span>' +
+      '<h3 class="gameover-title">아쉽지만 이동 횟수를 다 썼어요</h3>' +
+      '<p class="gameover-sub">남은 이동 0칸입니다. 최단 ' + P.steps + '칸 경로를 다시 떠올려 보거나, 최단 경로를 확인해 보세요.</p>' +
+      '<div class="gameover-actions">' +
+      '<button type="button" class="btn btn-primary" data-action="restart">다시 도전하기</button>' +
+      '<button type="button" class="btn" data-action="show-optimal">최단 경로 보기</button>' +
+      '</div></div>' +
+      lastEvHTML() +
+      '<p class="board-guide">이동 횟수를 다 써서 이웃 버튼이 잠겼습니다. 다시 도전하기를 누르면 출발 단어로 돌아갑니다.</p>' +
+      '<div class="neighbors neighbors-locked" aria-disabled="true">' + locked + '</div>' +
       '</div>';
   }
 
@@ -558,7 +672,7 @@
       '<a class="btn btn-quiet" href="' + BASE + 'puzzles/index.html">퍼즐 목록</a>' +
       '</div>';
 
-    return endpointsHTML(P, path.length - 1) + '<div class="result">' + head + evNote + mainSteps + alt +
+    return endpointsHTML(P, path.length - 1, { noWarn: won }) + '<div class="result">' + head + evNote + mainSteps + alt +
       '<div class="copy-text" id="copy-text">' + esc(resultText()) + '</div>' + actions + '</div>';
   }
 
@@ -569,6 +683,8 @@
       el.innerHTML = playingHTML();
       renderNvList();
       updateNvControls();
+    } else if (S.status === 'over') {
+      el.innerHTML = gameOverHTML();
     } else {
       el.innerHTML = resultHTML();
     }
@@ -590,6 +706,7 @@
     if (S.path.indexOf(n) !== -1) return;
     var cur = S.path[S.path.length - 1];
     if (M.adj[cur].indexOf(n) === -1) return; // only real neighbors of the current node
+    if (remainingMoves() <= 0) return;
     S.path.push(n);
     S.nv.q = '';
     S.nv.expanded = false;
@@ -597,6 +714,12 @@
       S.status = 'won';
       saveWin(S.P, S.path.length - 1);
       loadEvidenceAndRender();
+      return;
+    }
+    if (remainingMoves() <= 0) {
+      S.status = 'over';
+      renderGame();
+      scrollBoardIntoView();
       return;
     }
     renderGame();
@@ -608,6 +731,21 @@
     S.nv.q = '';
     S.nv.expanded = false;
     renderGame();
+  }
+  function restartGame() {
+    if (!S) return;
+    S.path = [S.P.start];
+    S.status = 'playing';
+    S.hintUsed = false;
+    S.hint = null;
+    S.nv.q = '';
+    S.nv.expanded = false;
+    renderGame();
+  }
+  function showOptimal() {
+    if (!S) return;
+    S.status = 'gaveup';
+    loadEvidenceAndRender();
   }
   function hint() {
     if (S.status !== 'playing' || S.hintUsed) return;
@@ -621,11 +759,11 @@
     cands.sort(function (a, b) { return M.nodes[b].mentions - M.nodes[a].mentions; });
     var nxt = M.nodes[cands[0]];
     S.hintUsed = true;
-    S.hint = { first: nxt.name.charAt(0), cat: catName(nxt.cat), remain: remain };
+    S.hint = { first: nxt.name.charAt(0), cat: catName(nxt.cat), remain: remain, left: remainingMoves() };
     renderGame();
   }
   function giveup() {
-    if (S.status !== 'playing') return;
+    if (S.status !== 'playing' && S.status !== 'over') return;
     S.status = 'gaveup';
     loadEvidenceAndRender();
   }
@@ -859,19 +997,7 @@
   }
   function tutSummaryHTML(s) {
     if (!s) return '';
-    var bl = s.brand_links || [], cl = s.cat_links || [];
-    return '<div class="ev-line"><span class="ev-tag">' + esc(s.tag) + '</span>' +
-      '<span class="ev-model">' + esc(s.model) + '</span>' +
-      '<span class="ev-week">측정 주 ' + esc(s.week) + '</span></div>' +
-      '<p class="ev-line-q"><a class="ev-q" href="' + esc(s.question_url) + '" target="_blank" rel="noopener">' + esc(s.question) + '</a></p>' +
-      (s.quote ? '<blockquote>' + esc(s.quote) + '</blockquote>' : '') +
-      (s.source_url ? '<div class="ev-line"><span class="ev-tag">같은 출처</span><a class="ev-url" href="' + esc(s.source_url) + '" target="_blank" rel="noopener nofollow">' + esc(s.source_label) + '</a></div>' : '') +
-      '<div class="ev-links">' +
-      (bl.length >= 2 ? '<span>GenRank 브랜드: <a href="' + esc(bl[0].url) + '" target="_blank" rel="noopener">' + esc(bl[0].name) + '</a> → <a href="' + esc(bl[1].url) + '" target="_blank" rel="noopener">' + esc(bl[1].name) + '</a></span>' : '') +
-      '<span>GenRank 분야: ' + cl.map(function (c) { return '<a href="' + esc(c.url) + '" target="_blank" rel="noopener">' + esc(c.name) + '</a>'; }).join(', ') + '</span>' +
-      '<span>GenRank 질문: <a href="' + esc(s.question_url) + '" target="_blank" rel="noopener">질문 페이지</a></span>' +
-      '<span>측정 주 ' + esc(s.week) + '</span>' +
-      '</div>';
+    return relCardHTML(s, { kicker: '누른 이웃과의 관계' });
   }
   function tutReset() {
     if (!TUTD) TUTD = loadTutData();
@@ -913,14 +1039,17 @@
       optEl.innerHTML = adj.map(function (id) {
         var nd = nodes[String(id)];
         var isGoal = id === goal;
-        return '<button type="button" class="tut-opt' + (isGoal ? ' is-target' : '') + '" data-tut-node="' + id + '">' +
+        return '<button type="button" class="tut-opt' + (isGoal ? ' is-target' : '') + '" data-tut-node="' + id + '" data-tut-cat="' + esc(nd.cat) + '">' +
           '<span>' + esc(nd.name) + '</span><span class="tut-cat">' + (isGoal ? '목표' : esc(nd.cat)) + '</span></button>';
       }).join('');
     }
     if (backBtn) backBtn.hidden = TUTS.path.length <= 1;
     if (msg) {
       if (cur === TUTD.start) {
-        msg.textContent = '출발 ' + nodes[String(TUTD.start)].name + '와 실제로 연결된 이웃입니다. 하나를 눌러 보세요.';
+        var opts = TUTD.adj[String(TUTD.start)] || [];
+        var cats = [];
+        opts.forEach(function (id) { var c = nodes[String(id)].cat; if (cats.indexOf(c) === -1) cats.push(c); });
+        msg.textContent = nodes[String(TUTD.start)].name + '와 실제로 연결된 이웃 ' + opts.length + '개입니다. ' + cats.join(', ') + ' 분야가 모두 실제로 이어져 있습니다. 하나를 눌러 관계 카드를 보세요.';
       } else if (cur === goal) {
         msg.textContent = '';
       } else if ((TUTD.adj[String(cur)] || []).indexOf(goal) !== -1) {
@@ -1032,11 +1161,8 @@
       S.nv.expanded = !S.nv.expanded;
       renderNvList();
     }
-    else if (act === 'restart') {
-      S.path = [S.P.start]; S.status = 'playing'; S.hintUsed = false; S.hint = null;
-      S.nv.q = ''; S.nv.expanded = false;
-      renderGame();
-    }
+    else if (act === 'restart') { restartGame(); }
+    else if (act === 'show-optimal') { showOptimal(); }
     else if (act === 'next') {
       var np = nextPuzzle(S.P);
       if (np) window.location.href = BASE + 'puzzles/' + np.id + '/';

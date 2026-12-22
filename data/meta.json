@@ -5,7 +5,7 @@
  "previous_week_start": "2026-12-13",
  "methodology_version": "7.2",
  "api_version": "2.12.1",
- "built_at": "2026-12-22T07:09:11+09:00",
+ "built_at": "2026-12-22T15:07:30+09:00",
  "build_day": "2026-12-22",
  "source": "GenRank.com",
  "source_url": "https://www.genrank.com/ko-kr",
@@ -20,7 +20,7 @@
   "edges_a": 15926,
   "edges_b": 4090,
   "shared_urls": 99,
-  "snippets": 587,
+  "snippets": 6494,
   "noise_names_filtered": 59,
   "puzzles": 18,
   "facts": 6
