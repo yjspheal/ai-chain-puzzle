@@ -1,5 +1,6 @@
-/* AI 꼬리물기 — client game
-   Loads data/graph.json + data/puzzles.json, lazily loads data/evidence.json on result. */
+/* AI 꼬리물기 — client game (wikipedia-race style pathfinding)
+   Loads data/graph.json, data/puzzles.json, data/evidence.json.
+   Every shown neighbor is a real edge of the weekly GenRank graph; no fake options. */
 (function () {
   'use strict';
 
@@ -11,7 +12,7 @@
   var PAGE_PUZZLE = document.body.getAttribute('data-puzzle') || '';
 
   var STORE_KEY = 'acp.v1.records';
-  var TUT_KEY = 'acp.v1.tutorial';
+  var TUT_KEY = 'acp.v2.tutorial';
   var DAY_MS = 86400000;
   var DAY0 = Math.floor(Date.UTC(2026, 11, 22) / DAY_MS); // 2026-12-22 KST
 
@@ -40,10 +41,6 @@
       return new Intl.DateTimeFormat('ko-KR', { dateStyle: 'full', timeZone: 'Asia/Seoul' }).format(new Date());
     } catch (e) { return ''; }
   }
-  function monthDayLabel() {
-    var d = kstNow();
-    return (d.getUTCMonth() + 1) + '/' + d.getUTCDate();
-  }
 
   // ---------- fetching with timeout + friendly errors ----------
   function fetchJSON(url, timeout) {
@@ -71,9 +68,11 @@
     if (CORE) return Promise.resolve(CORE);
     return Promise.all([
       fetchJSON(BASE + 'data/graph.json'),
-      fetchJSON(BASE + 'data/puzzles.json')
+      fetchJSON(BASE + 'data/puzzles.json'),
+      fetchJSON(BASE + 'data/evidence.json', 20000).catch(function () { EVID_ERROR = true; return null; })
     ]).then(function (arr) {
       CORE = { graph: arr[0], puzzles: arr[1] };
+      if (arr[2]) EVID = arr[2];
       return CORE;
     });
   }
@@ -95,9 +94,15 @@
       adj[a].push(b); adj[b].push(a);
       kind[a < b ? a + '-' + b : b + '-' + a] = e[2];
     });
-    return { nodes: nodes, adj: adj, kind: kind, cats: graph.cats, questions: graph.questions, models: graph.models };
+    return {
+      nodes: nodes, adj: adj, kind: kind, cats: graph.cats, questions: graph.questions,
+      models: graph.models, week_label: graph.week_label || '', week_start: graph.week_start || ''
+    };
   }
-  function edgeKind(a, b) { return M.kind[a < b ? a + '-' + b : b + '-' + a] || 0; }
+  function edgeKey(a, b) { return a < b ? a + '-' + b : b + '-' + a; }
+  function edgeKind(a, b) { return M.kind[edgeKey(a, b)] || 0; }
+  function edgeEv(a, b) { return EVID && EVID.e ? (EVID.e[edgeKey(a, b)] || null) : null; }
+  function weekText() { return (M.week_label || '') + (M.week_start ? ' (' + M.week_start + ')' : ''); }
   function bfsFrom(src) {
     var n = M.nodes.length;
     var dist = new Int16Array(n);
@@ -177,17 +182,17 @@
       if (eb) eb.textContent = '오늘의 퍼즐';
       if (dt) dt.textContent = todayLabel();
       if (t) t.textContent = P.start_name + '에서 ' + P.end_name + '까지';
-      if (sub) sub.textContent = 'AI 6곳이 같은 답변에서 함께 부른 이름을 따라, 시작 단어에서 도착 단어까지 이어 보세요.';
+      if (sub) sub.textContent = '출발 단어에서 목표 단어까지, 지금 단어와 실제로 연결된 이웃을 눌러 최소 칸수로 이어 보세요.';
     } else if (mode === 'puzzle' && P) {
-      if (eb) eb.textContent = '퍼즐 ' + P.id + ' / 최단 ' + P.steps + '단계';
+      if (eb) eb.textContent = '퍼즐 ' + P.id + ' / 최단 ' + P.steps + '칸';
       if (dt) dt.textContent = '';
       if (t) t.textContent = P.start_name + ' → ' + P.end_name;
-      if (sub) sub.textContent = catName(P.start_cat) + ' 분야의 ' + P.start_name + '에서 ' + catName(P.end_cat) + ' 분야의 ' + P.end_name + '까지, 이번 주 AI 6곳의 답변을 따라 최단 ' + P.steps + '단계로 잇는 퍼즐입니다.';
+      if (sub) sub.textContent = catName(P.start_cat) + ' 분야의 ' + P.start_name + '에서 ' + catName(P.end_cat) + ' 분야의 ' + P.end_name + '까지, 이번 주 AI 6곳의 답변을 따라 최단 ' + P.steps + '칸으로 잇는 퍼즐입니다.';
     } else if (mode === 'free' && P) {
       if (eb) eb.textContent = '자유 모드';
       if (dt) dt.textContent = '직접 고른 두 단어';
       if (t) t.textContent = P.start_name + '에서 ' + P.end_name + '까지';
-      if (sub) sub.textContent = '임의로 고른 두 단어를 이어 보는 자유 모드입니다. 최단 ' + P.steps + '단계입니다.';
+      if (sub) sub.textContent = '임의로 고른 두 단어를 이어 보는 자유 모드입니다. 최단 ' + P.steps + '칸입니다.';
     }
   }
 
@@ -204,13 +209,17 @@
       '<p><button type="button" class="btn btn-primary" data-action="retry">다시 불러오기</button></p></div>';
   }
 
-  function endpointsHTML(P) {
+  function endpointsHTML(P, curSteps) {
     var mode = P.free ? '자유 모드' : (P.id === (CORE && dailyPuzzle(CORE.puzzles) || {}).id ? '오늘의 퍼즐' : '퍼즐 ' + P.id);
+    var now = (typeof curSteps === 'number') ? '현재 이동 ' + curSteps + '칸' : '';
     return '<div class="endpoints">' +
       '<div class="endpoint start"><span class="ep-label">출발</span><strong class="ep-name">' + esc(P.start_name) + '</strong><span class="ep-cat">' + esc(catName(P.start_cat)) + '</span></div>' +
       '<div class="ep-arrow" aria-hidden="true">→</div>' +
-      '<div class="endpoint end"><span class="ep-label">도착</span><strong class="ep-name">' + esc(P.end_name) + '</strong><span class="ep-cat">' + esc(catName(P.end_cat)) + '</span></div>' +
-      '<div class="ep-meta"><span class="ep-steps">최단 ' + P.steps + '단계</span><span class="ep-mode">' + esc(mode) + '</span></div>' +
+      '<div class="endpoint end"><span class="ep-label">목표</span><strong class="ep-name">' + esc(P.end_name) + '</strong><span class="ep-cat">' + esc(catName(P.end_cat)) + '</span></div>' +
+      '<div class="ep-meta">' +
+      (now ? '<span class="ep-steps" id="ep-progress">' + esc(now) + '</span>' : '') +
+      '<span class="ep-optimal" id="ep-optimal">최단 ' + P.steps + '칸</span>' +
+      '<span class="ep-mode">' + esc(mode) + '</span></div>' +
       '</div>';
   }
 
@@ -222,76 +231,24 @@
       out.push('<span class="' + cls + '">' + (i === 0 ? '' : '<span class="pno">' + i + '</span>') + esc(n.name) + '</span>');
       out.push('<span class="parrow" aria-hidden="true">→</span>');
     }
-    out.push('<span class="pchip is-end">도착 / ' + esc(P.end_name) + '</span>');
+    out.push('<span class="pchip is-end">목표 / ' + esc(P.end_name) + '</span>');
     return '<div class="pathbar" aria-label="지금까지 이은 경로">' + out.join('') + '</div>';
   }
 
-  function playingHTML() {
-    var P = S.P, path = S.path;
-    var cur = path[path.length - 1];
-    var cn = M.nodes[cur];
-    var end = P.end;
-
-    // neighbors: not yet visited, target first, then mentions, then name
-    var inPath = {};
-    path.forEach(function (x) { inPath[x] = true; });
-    var visited = M.adj[cur].filter(function (n) { return inPath[n] && n !== cur; });
-    var cands = M.adj[cur].filter(function (n) { return !inPath[n]; });
-    cands.sort(function (a, b) {
-      var ta = a === end ? 0 : 1, tb = b === end ? 0 : 1;
-      if (ta !== tb) return ta - tb;
-      if (M.nodes[b].mentions !== M.nodes[a].mentions) return M.nodes[b].mentions - M.nodes[a].mentions;
-      return M.nodes[a].name.localeCompare(M.nodes[b].name, 'ko');
-    });
-    var items = cands.map(function (n) {
-      var nd = M.nodes[n];
-      var isT = n === end;
-      return '<button type="button" class="neighbor' + (isT ? ' is-target' : '') + '" data-action="pick" data-node="' + n + '" data-name="' + esc(nd.name) + '">' +
-        '<span class="nb-name">' + esc(nd.name) + '</span>' +
-        '<span class="nb-cat">' + (isT ? '도착' : esc(catName(nd.cat))) + '</span></button>';
-    });
-    var visitedHTML = visited.map(function (n) {
-      return '<button type="button" class="neighbor" disabled><span class="nb-name">' + esc(M.nodes[n].name) + '</span><span class="nb-cat">지나온 단어</span></button>';
-    }).join('');
-
-    var hint = '';
-    if (S.hint) {
-      hint = '<div class="hint-box" role="status"><strong>힌트</strong> / 다음 단어는 <strong>' + esc(S.hint.first) + '</strong>로 시작하고 <strong>' + esc(S.hint.cat) + '</strong> 분야입니다. 지금 위치에서 도착까지 최단 ' + S.hint.remain + '단계입니다.</div>';
-    }
-
-    var canUndo = path.length > 1;
-    return endpointsHTML(P) + pathbarHTML(P, path) +
-      '<div class="board">' +
-      '<div class="board-head">' +
-      '<div class="board-now"><span class="board-label">지금</span><strong>' + esc(cn.name) + '</strong>' +
-      '<span class="board-cat">' + esc(catName(cn.cat)) + (cn.rank ? ' / 이 분야 ' + cn.rank + '위' : '') + ' / AI 답변 ' + cn.mentions + '개에서 언급</span></div>' +
-      '<div class="board-actions">' +
-      '<button type="button" class="btn btn-quiet btn-sm" data-action="undo"' + (canUndo ? '' : ' disabled') + '>한 칸 되돌리기</button>' +
-      '<button type="button" class="btn btn-sm" data-action="hint"' + (S.hintUsed ? ' disabled' : '') + '>' + (S.hintUsed ? '힌트 사용함' : '힌트 1회') + '</button>' +
-      '<button type="button" class="btn btn-quiet btn-sm" data-action="giveup">포기하고 정답 보기</button>' +
-      '</div></div>' +
-      hint +
-      '<p class="board-guide">아래 중 하나를 누르면 한 단계 이동합니다 (같은 AI 답변 또는 같은 출처로 이어진 이름).</p>' +
-      '<div class="tools">' +
-      '<label class="search"><span class="search-label">이웃 찾기</span><input type="search" id="nb-search" placeholder="이름으로 빨리 찾기" autocomplete="off" aria-label="이웃 이름으로 찾기"></label>' +
-      '<span class="tools-count" id="tools-count">연결된 이웃 ' + (cands.length + visited.length) + '개</span>' +
-      '</div>' +
-      '<div class="neighbors" id="neighbors">' +
-      (items.length ? items.join('') : '<div class="neighbors-empty">지나가지 않은 이웃이 없습니다. 한 칸 되돌아가 다른 단어를 골라 보세요.</div>') +
-      visitedHTML +
-      '</div>' +
-      '</div>';
+  // ---------- evidence rendering ----------
+  function evQuestionLink(qIdx) {
+    var qn = M.questions[qIdx] || ['', ''];
+    return '<a class="ev-q" href="' + qUrl(qn) + '" target="_blank" rel="noopener">' + esc(qn[1]) + '</a>';
   }
 
-  function evBlockHTML(ev, a, b) {
+  function evBlockHTML(ev) {
     var A = (ev && ev[0]) || [], B = (ev && ev[1]) || [];
     var out = [];
     A.forEach(function (r) {
       var q = r[0], mi = r[1], si = r[2];
-      var qn = M.questions[q] || ['', ''];
       var mn = (M.models[mi] || [])[1] || '';
       out.push('<div class="ev ev-a"><span class="ev-tag">같은 AI 답변</span>' +
-        '<a class="ev-q" href="' + qUrl(qn) + '" target="_blank" rel="noopener">' + esc(qn[1]) + '</a>' +
+        evQuestionLink(q) +
         '<span class="ev-model">' + esc(mn) + '</span>' +
         (si >= 0 && EVID.snippets[si] ? '<blockquote>' + esc(EVID.snippets[si]) + '</blockquote>' : '') +
         '</div>');
@@ -299,15 +256,66 @@
     B.forEach(function (r) {
       var q1 = r[0], m1 = r[1], q2 = r[2], m2 = r[3], ui = r[4];
       var u = (EVID.urls[ui] || ['', '', '']);
-      var qn1 = M.questions[q1] || ['', ''], qn2 = M.questions[q2] || ['', ''];
       var mn1 = (M.models[m1] || [])[1] || '', mn2 = (M.models[m2] || [])[1] || '';
       out.push('<div class="ev ev-b"><span class="ev-tag">같은 출처를 함께 인용</span>' +
-        '<a class="ev-url" href="' + esc(u[0]) + '" target="_blank" rel="noopener nofollow">' + esc(u[1] || u[2]) + '</a>' +
-        '<p><a href="' + qUrl(qn1) + '" target="_blank" rel="noopener">' + esc(qn1[1]) + '</a> (' + esc(mn1) + ') 답변과 ' +
-        '<a href="' + qUrl(qn2) + '" target="_blank" rel="noopener">' + esc(qn2[1]) + '</a> (' + esc(mn2) + ') 답변이 이 출처를 함께 인용했습니다.</p></div>');
+        '<a class="ev-url" href="' + esc(u[0]) + '" target="_blank" rel="noopener nofollow">' + esc(u[2] || u[1]) + '</a>' +
+        '<p>' + evQuestionLink(q1) + ' (' + esc(mn1) + ') 답변과 ' +
+        evQuestionLink(q2) + ' (' + esc(mn2) + ') 답변이 이 출처를 함께 인용했습니다.</p></div>');
     });
     if (!out.length) out.push('<div class="ev">근거 기록을 찾지 못했습니다.</div>');
     return out.join('');
+  }
+
+  // one-hop compact evidence card ("방금 이어진 근거")
+  function hopEvidenceHTML(a, b) {
+    var na = M.nodes[a], nb = M.nodes[b];
+    if (!EVID) {
+      return '<div class="ev-line">근거 기록을 불러오지 못했습니다. ' +
+        '<button type="button" class="btn btn-sm" data-action="retry-evidence">근거 다시 불러오기</button></div>';
+    }
+    var ev = edgeEv(a, b) || [[], []];
+    var A = ev[0] || [], B = ev[1] || [];
+    var parts = [];
+    if (A.length) {
+      var r = A[0];
+      var mn = (M.models[r[1]] || [])[1] || '';
+      parts.push('<div class="ev-line"><span class="ev-tag">같은 AI 답변</span>' +
+        '<span class="ev-model">' + esc(mn) + '</span>' +
+        '<span class="ev-week">측정 주 ' + esc(weekText()) + '</span></div>' +
+        '<p class="ev-line-q">' + evQuestionLink(r[0]) + '</p>' +
+        (r[2] >= 0 && EVID.snippets[r[2]] ? '<blockquote>' + esc(EVID.snippets[r[2]]) + '</blockquote>' : ''));
+    }
+    if (B.length) {
+      var r2 = B[0];
+      var u = EVID.urls[r2[4]] || ['', '', ''];
+      var m2 = (M.models[r2[1]] || [])[1] || '', m3 = (M.models[r2[3]] || [])[1] || '';
+      parts.push('<div class="ev-line"><span class="ev-tag">같은 출처</span>' +
+        '<a class="ev-url" href="' + esc(u[0]) + '" target="_blank" rel="noopener nofollow">' + esc(u[2] || u[1]) + '</a>' +
+        '<span class="ev-model">' + esc(m2) + ', ' + esc(m3) + '</span>' +
+        (A.length ? '' : '<span class="ev-week">측정 주 ' + esc(weekText()) + '</span>') + '</div>' +
+        (A.length ? '' : '<p class="ev-line-q">' + evQuestionLink(r2[0]) + '</p>'));
+    }
+    if (!A.length && !B.length) parts.push('<div class="ev-line">근거 기록을 찾지 못했습니다.</div>');
+
+    var catSet = {};
+    na.cats.concat(nb.cats).forEach(function (c) { catSet[c] = true; });
+    var catLinks = Object.keys(catSet).map(function (c) {
+      return '<a href="' + catUrl(c) + '" target="_blank" rel="noopener">' + esc(catName(c)) + '</a>';
+    }).join(', ');
+    var qSet = {};
+    A.forEach(function (r) { qSet[r[0]] = true; });
+    B.forEach(function (r) { qSet[r[0]] = true; qSet[r[2]] = true; });
+    var qLinks = Object.keys(qSet).slice(0, 2).map(function (qi) {
+      var qn = M.questions[qi] || ['', ''];
+      return '<a href="' + qUrl(qn) + '" target="_blank" rel="noopener">질문 페이지</a>';
+    }).join(' ');
+    parts.push('<div class="ev-links">' +
+      '<span>GenRank 브랜드: <a href="' + eUrl(na) + '" target="_blank" rel="noopener">' + esc(na.name) + '</a> → <a href="' + eUrl(nb) + '" target="_blank" rel="noopener">' + esc(nb.name) + '</a></span>' +
+      '<span>GenRank 분야: ' + catLinks + '</span>' +
+      (qLinks ? '<span>GenRank 질문: ' + qLinks + '</span>' : '') +
+      '<span>측정 주 ' + esc(weekText()) + '</span>' +
+      '</div>');
+    return parts.join('');
   }
 
   function stepsHTML(path) {
@@ -315,16 +323,168 @@
     for (var i = 0; i < path.length - 1; i++) {
       var a = path[i], b = path[i + 1];
       var na = M.nodes[a], nb = M.nodes[b];
-      var k = a < b ? a + '-' + b : b + '-' + a;
-      var ev = EVID && EVID.e ? EVID.e[k] : null;
-      out.push('<div class="step-card">' +
-        '<div class="step-head"><span class="step-no">' + (i + 1) + '단계</span>' +
+      var ev = edgeEv(a, b);
+      var catSet = {};
+      na.cats.concat(nb.cats).forEach(function (c) { catSet[c] = true; });
+      var catLinks = Object.keys(catSet).map(function (c) {
+        return '<a href="' + catUrl(c) + '" target="_blank" rel="noopener">' + esc(catName(c)) + '</a>';
+      }).join(', ');
+      var qSet = {};
+      ((ev && ev[0]) || []).forEach(function (r) { qSet[r[0]] = true; });
+      ((ev && ev[1]) || []).forEach(function (r) { qSet[r[0]] = true; qSet[r[2]] = true; });
+      var qLinks = Object.keys(qSet).map(function (qi) {
+        var qn = M.questions[qi] || ['', ''];
+        return '<a href="' + qUrl(qn) + '" target="_blank" rel="noopener">' + esc(qn[1]) + '</a>';
+      }).join(' / ');
+      out.push('<div class="step-card" data-a="' + a + '" data-b="' + b + '">' +
+        '<div class="step-head"><span class="step-no">' + (i + 1) + '칸</span>' +
         '<span class="step-pair">' + esc(na.name) + '<span class="arrow">→</span>' + esc(nb.name) + '</span></div>' +
-        (EVID ? evBlockHTML(ev, a, b) : '<div class="ev">연결 근거를 불러오는 중입니다…</div>') +
-        '<div class="step-links"><a href="' + eUrl(na) + '" target="_blank" rel="noopener">GenRank: ' + esc(na.name) + '</a> / <a href="' + eUrl(nb) + '" target="_blank" rel="noopener">GenRank: ' + esc(nb.name) + '</a></div>' +
+        (EVID ? evBlockHTML(ev) : '<div class="ev">연결 근거를 불러오는 중입니다…</div>') +
+        '<div class="step-links">' +
+        '<span>GenRank 브랜드: <a href="' + eUrl(na) + '" target="_blank" rel="noopener">' + esc(na.name) + '</a> → <a href="' + eUrl(nb) + '" target="_blank" rel="noopener">' + esc(nb.name) + '</a></span> ' +
+        '<span>GenRank 분야: ' + catLinks + '</span>' +
+        (qLinks ? ' <span>GenRank 질문: ' + qLinks + '</span>' : '') +
+        ' <span>측정 주 ' + esc(weekText()) + '</span>' +
+        '</div>' +
         '</div>');
     }
     return '<div class="steps">' + out.join('') + '</div>';
+  }
+
+  // ---------- neighbor list ----------
+  function kindLabel(mask) {
+    var a = mask & 1, b = mask & 2;
+    if (a && b) return '같은 AI 답변, 같은 출처';
+    if (a) return '같은 AI 답변';
+    if (b) return '같은 출처';
+    return '';
+  }
+  function neighborList(cur) {
+    var inPath = {};
+    S.path.forEach(function (x) { inPath[x] = true; });
+    var out = [];
+    M.adj[cur].forEach(function (n) {
+      if (inPath[n]) return;
+      var ev = edgeEv(cur, n);
+      var count = ev ? ((ev[0] || []).length + (ev[1] || []).length) : 0;
+      out.push({
+        node: n, name: M.nodes[n].name, cat: catName(M.nodes[n].cat), mask: edgeKind(cur, n),
+        count: count, mentions: M.nodes[n].mentions, target: n === S.P.end
+      });
+    });
+    return out;
+  }
+  function filteredNeighbors(cur) {
+    var nv = S.nv;
+    var list = neighborList(cur);
+    if (nv.kind === 'a') list = list.filter(function (x) { return x.mask & 1; });
+    if (nv.kind === 'b') list = list.filter(function (x) { return x.mask & 2; });
+    var q = norm(nv.q);
+    if (q) list = list.filter(function (x) { return norm(x.name).indexOf(q) !== -1; });
+    if (nv.sort === 'name') {
+      list.sort(function (a, b) { return a.name.localeCompare(b.name, 'ko'); });
+    } else {
+      list.sort(function (a, b) {
+        if (a.target !== b.target) return a.target ? -1 : 1;
+        if (b.count !== a.count) return b.count - a.count;
+        if (b.mentions !== a.mentions) return b.mentions - a.mentions;
+        return a.name.localeCompare(b.name, 'ko');
+      });
+    }
+    return list;
+  }
+  function renderNvList() {
+    if (!S || S.status !== 'playing') return;
+    var cur = S.path[S.path.length - 1];
+    var list = filteredNeighbors(cur);
+    var nv = S.nv;
+    var limit = nv.expanded ? list.length : 12;
+    var shown = list.slice(0, limit);
+    var items = shown.map(function (x) {
+      var cls = 'neighbor' + (x.target ? ' is-target' : '');
+      return '<button type="button" class="' + cls + '" data-action="pick" data-node="' + x.node + '" data-name="' + esc(x.name) + '" data-kind="' + x.mask + '" data-strength="' + x.count + '">' +
+        '<span class="nb-name">' + esc(x.name) + '</span>' +
+        '<span class="nb-meta"><span class="nb-cat">' + (x.target ? '목표' : esc(x.cat)) + '</span>' +
+        '<span class="nb-kind">' + (x.count ? esc(kindLabel(x.mask)) + ' ' + x.count : '') + '</span></span></button>';
+    });
+    if (!shown.length) items.push('<div class="neighbors-empty">조건에 맞는 이웃이 없습니다. 검색어나 연결 유형을 바꿔 보세요.</div>');
+    var inPath = {};
+    S.path.forEach(function (x) { inPath[x] = true; });
+    M.adj[cur].forEach(function (n) {
+      if (!inPath[n]) return;
+      items.push('<button type="button" class="neighbor" disabled><span class="nb-name">' + esc(M.nodes[n].name) + '</span><span class="nb-meta"><span class="nb-cat">지나온 단어</span></span></button>');
+    });
+    var box = $('#neighbors');
+    if (box) box.innerHTML = items.join('');
+    var more = $('#nv-more-wrap');
+    if (more) {
+      more.innerHTML = list.length > 12
+        ? '<button type="button" class="btn btn-sm nv-more" data-action="nv-more">' + (nv.expanded ? '접기' : '더 보기 (' + (list.length - 12) + '개)') + '</button>'
+        : '';
+    }
+  }
+  function updateNvControls() {
+    if (!S || S.status !== 'playing') return;
+    var cur = S.path[S.path.length - 1];
+    var all = neighborList(cur).length;
+    var count = filteredNeighbors(cur).length;
+    var c = $('#tools-count');
+    if (c) c.textContent = (norm(S.nv.q) || S.nv.kind !== 'all') ? ('이웃 ' + count + '개 / 전체 ' + all + '개') : ('연결된 이웃 ' + all + '개');
+    $$('.nv-kind').forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-kind') === S.nv.kind ? 'true' : 'false');
+    });
+    var sb = $('#nv-sort');
+    if (sb) sb.textContent = S.nv.sort === 'name' ? '가나다순' : '연결 강도순';
+  }
+
+  function playingHTML() {
+    var P = S.P, path = S.path;
+    var cur = path[path.length - 1];
+    var cn = M.nodes[cur];
+
+    var hint = '';
+    if (S.hint) {
+      hint = '<div class="hint-box" role="status"><strong>힌트</strong> / 다음 단어는 <strong>' + esc(S.hint.first) +
+        '</strong>로 시작하고 <strong>' + esc(S.hint.cat) + '</strong> 분야입니다. 지금 위치에서 목표까지 최단 ' + S.hint.remain + '칸입니다.</div>';
+    }
+
+    var lastEv = '';
+    if (path.length > 1) {
+      var pa = path[path.length - 2], pb = path[path.length - 1];
+      lastEv = '<div class="last-ev" id="last-ev"><div class="last-ev-head"><span class="last-ev-kicker">방금 이어진 근거</span>' +
+        '<span class="last-ev-pair">' + esc(M.nodes[pa].name) + ' → ' + esc(M.nodes[pb].name) + '</span></div>' +
+        hopEvidenceHTML(pa, pb) + '</div>';
+    }
+
+    var canUndo = path.length > 1;
+    var nv = S.nv;
+    return endpointsHTML(P, path.length - 1) + pathbarHTML(P, path) +
+      '<div class="board">' +
+      '<div class="board-head">' +
+      '<div class="board-now"><span class="board-label">지금</span><strong>' + esc(cn.name) + '</strong>' +
+      '<span class="board-cat">' + esc(catName(cn.cat)) + (cn.rank ? ' / 이 분야 ' + cn.rank + '위' : '') + ' / AI 답변 ' + cn.mentions + '개에서 언급</span></div>' +
+      '<div class="board-actions">' +
+      '<button type="button" class="btn btn-quiet btn-sm" data-action="undo"' + (canUndo ? '' : ' disabled') + ' aria-label="한 칸 되돌리기">뒤로가기 (한 칸)</button>' +
+      '<button type="button" class="btn btn-sm" data-action="hint"' + (S.hintUsed ? ' disabled' : '') + '>' + (S.hintUsed ? '힌트 사용함' : '힌트 1회') + '</button>' +
+      '<button type="button" class="btn btn-quiet btn-sm" data-action="giveup">포기하고 정답 보기</button>' +
+      '</div></div>' +
+      hint + lastEv +
+      '<p class="board-guide">지금 단어에 실제로 연결된 이웃만 보여 줍니다. 누르면 한 칸 이동하고 이어진 근거가 표시됩니다 (같은 AI 답변 또는 같은 출처).</p>' +
+      '<div class="tools">' +
+      '<label class="search"><span class="search-label">이웃 찾기</span><input type="search" id="nb-search" value="' + esc(nv.q) + '" placeholder="이름으로 빨리 찾기" autocomplete="off" aria-label="이웃 이름으로 찾기"></label>' +
+      '<span class="tools-count" id="tools-count"></span>' +
+      '</div>' +
+      '<div class="nv-filters">' +
+      '<div class="nv-seg" role="group" aria-label="연결 유형">' +
+      '<button type="button" class="nv-kind" data-action="nv-kind" data-kind="all" aria-pressed="' + (nv.kind === 'all') + '">전체</button>' +
+      '<button type="button" class="nv-kind" data-action="nv-kind" data-kind="a" aria-pressed="' + (nv.kind === 'a') + '">같은 AI 답변</button>' +
+      '<button type="button" class="nv-kind" data-action="nv-kind" data-kind="b" aria-pressed="' + (nv.kind === 'b') + '">같은 출처</button>' +
+      '</div>' +
+      '<button type="button" class="btn btn-sm nv-sort" id="nv-sort" data-action="nv-sort">' + (nv.sort === 'name' ? '가나다순' : '연결 강도순') + '</button>' +
+      '</div>' +
+      '<div class="neighbors" id="neighbors"></div>' +
+      '<div class="nv-more-wrap" id="nv-more-wrap"></div>' +
+      '</div>';
   }
 
   function shareUrl() {
@@ -334,13 +494,17 @@
     }
     return SITE + 'puzzles/' + P.id + '/';
   }
+  function puzzleNumber(P) {
+    var m = /(\d+)/.exec(P.id || '');
+    return m ? String(parseInt(m[1], 10)) : '';
+  }
   function resultText() {
     var P = S.P;
     var usePath = S.status === 'won' ? S.path : (P.path || S.path);
     var names = usePath.map(function (i) { return M.nodes[i].name; }).join(' → ');
     var steps = usePath.length - 1;
-    var head = P.free ? '자유 모드' : monthDayLabel();
-    return 'AI 꼬리물기 ' + head + ' / ' + P.start_name + ' → ' + P.end_name + ' / ' + steps + '단계 (최단 ' + P.steps + '단계)\n' + names + '\n' + shareUrl();
+    var head = P.free ? 'AI 꼬리물기 / 자유 모드' : 'AI 꼬리물기 #' + puzzleNumber(P);
+    return head + ' / ' + P.start_name + '→' + P.end_name + ' ' + steps + '/' + P.steps + '칸\n' + names + '\n' + shareUrl();
   }
 
   function nextPuzzle(P) {
@@ -356,33 +520,34 @@
     var title, kicker;
     if (won) {
       kicker = '도착';
-      title = steps === optimal ? '최단 경로와 같은 ' + steps + '단계로 이었습니다' : steps + '단계로 이었습니다';
+      title = '성공! ' + steps + '칸 만에 도착 (최단 ' + optimal + '칸)';
     } else {
       kicker = '정답 경로';
-      title = P.start_name + '에서 ' + P.end_name + '까지 최단 ' + optimal + '단계';
+      title = P.start_name + '에서 ' + P.end_name + '까지 최단 ' + optimal + '칸';
     }
     var badge = '';
     if (won) {
-      badge = steps === optimal ? '<span class="result-badge">최단 경로와 같은 ' + steps + '단계</span>'
-        : '<span class="result-badge">최단 경로는 ' + optimal + '단계였습니다</span>';
+      badge = steps === optimal ? '<span class="result-badge">최단 경로와 같은 ' + steps + '칸</span>'
+        : '<span class="result-badge">최단보다 ' + (steps - optimal) + '칸 더 걸렸습니다</span>';
     }
     var head = '<div class="result-head"><div>' +
       '<p class="result-kicker">' + esc(kicker) + '</p>' +
-      '<h2 class="result-title">' + esc(title) + '</h2>' +
-      '<p class="result-meta">' + (won ? '내가 이은 경로: ' + esc(path.map(function (i) { return M.nodes[i].name; }).join(' → ')) : '데이터가 보장하는 최단 경로: ' + esc((P.path_names || []).join(' → '))) + '</p>' +
+      '<h2 class="result-title" id="result-title">' + esc(title) + '</h2>' +
+      '<p class="result-meta">' + (won ? '내가 이은 경로: ' : '데이터가 보장하는 최단 경로: ') +
+      esc((won ? path : (P.path || path)).map(function (i) { return M.nodes[i].name; }).join(' → ')) + '</p>' +
       badge +
       '</div>' +
       '<div class="result-share">' +
-      '<button type="button" class="btn btn-sm" data-action="copy-result">결과 복사</button>' +
+      '<button type="button" class="btn btn-primary btn-sm" data-action="copy-result">결과 공유 (텍스트 복사)</button>' +
       '<button type="button" class="btn btn-sm" data-action="copy-link">링크 복사</button>' +
       '</div></div>';
 
-    var evNote = EVID_ERROR ? '<p class="result-note">연결 근거를 불러오지 못했습니다. <button type="button" class="btn btn-sm" data-action="retry-evidence">근거 다시 불러오기</button></p>' : '';
+    var evNote = (!EVID) ? '<p class="result-note">연결 근거를 불러오지 못했습니다. <button type="button" class="btn btn-sm" data-action="retry-evidence">근거 다시 불러오기</button></p>' : '';
     var mainSteps = won ? stepsHTML(path) : stepsHTML(P.path || path);
 
     var alt = '';
     if (won && P.path && P.path.join(',') !== path.join(',')) {
-      alt = '<details class="alt-path"><summary>데이터가 보장하는 최단 경로 보기 (' + optimal + '단계)</summary>' +
+      alt = '<details class="alt-path" id="alt-path"><summary>최단 경로 보기 (' + optimal + '칸)</summary>' +
         '<p class="result-meta">' + esc(P.path_names.join(' → ')) + '</p>' + stepsHTML(P.path) + '</details>';
     }
 
@@ -393,23 +558,41 @@
       '<a class="btn btn-quiet" href="' + BASE + 'puzzles/index.html">퍼즐 목록</a>' +
       '</div>';
 
-    return endpointsHTML(P) + '<div class="result">' + head + evNote + mainSteps + alt +
+    return endpointsHTML(P, path.length - 1) + '<div class="result">' + head + evNote + mainSteps + alt +
       '<div class="copy-text" id="copy-text">' + esc(resultText()) + '</div>' + actions + '</div>';
   }
 
   function renderGame() {
     var el = $('#game');
     if (!el) return;
-    if (S.status === 'playing') el.innerHTML = playingHTML();
-    else el.innerHTML = resultHTML();
+    if (S.status === 'playing') {
+      el.innerHTML = playingHTML();
+      renderNvList();
+      updateNvControls();
+    } else {
+      el.innerHTML = resultHTML();
+    }
     updateHeroStats();
+  }
+
+  function scrollBoardIntoView() {
+    var el = $('#game');
+    if (!el) return;
+    var r = el.getBoundingClientRect();
+    if (r.top < 0) {
+      try { window.scrollTo(0, window.scrollY + r.top - 8); } catch (e) {}
+    }
   }
 
   // ---------- actions ----------
   function pickNeighbor(n) {
     if (S.status !== 'playing') return;
     if (S.path.indexOf(n) !== -1) return;
+    var cur = S.path[S.path.length - 1];
+    if (M.adj[cur].indexOf(n) === -1) return; // only real neighbors of the current node
     S.path.push(n);
+    S.nv.q = '';
+    S.nv.expanded = false;
     if (n === S.P.end) {
       S.status = 'won';
       saveWin(S.P, S.path.length - 1);
@@ -417,10 +600,13 @@
       return;
     }
     renderGame();
+    scrollBoardIntoView();
   }
   function undo() {
     if (S.status !== 'playing' || S.path.length <= 1) return;
     S.path.pop();
+    S.nv.q = '';
+    S.nv.expanded = false;
     renderGame();
   }
   function hint() {
@@ -444,7 +630,8 @@
     loadEvidenceAndRender();
   }
   function loadEvidenceAndRender() {
-    renderGame(); // draws result immediately with "근거를 불러오는 중"
+    renderGame(); // draws result immediately
+    if (EVID) return;
     ensureEvidence().then(function () { renderGame(); },
       function () { renderGame(); });
   }
@@ -494,7 +681,7 @@
       '<p>이번 주 그래프의 어떤 두 단어든 골라 이어 볼 수 있습니다. 이름을 입력하면 추천 목록이 나옵니다.</p>' +
       '<div class="free-fields">' +
       '<div class="fp-field"><label for="fp-from">출발 단어</label><input id="fp-from" type="text" autocomplete="off" placeholder="예: 스타벅스"><div class="fp-suggest" id="fp-from-list" hidden></div></div>' +
-      '<div class="fp-field"><label for="fp-to">도착 단어</label><input id="fp-to" type="text" autocomplete="off" placeholder="예: 로보락"><div class="fp-suggest" id="fp-to-list" hidden></div></div>' +
+      '<div class="fp-field"><label for="fp-to">목표 단어</label><input id="fp-to" type="text" autocomplete="off" placeholder="예: 로보락"><div class="fp-suggest" id="fp-to-list" hidden></div></div>' +
       '<button type="button" class="btn btn-primary" data-action="fp-start">이어 보기</button>' +
       '</div>' +
       '<div class="free-actions"><button type="button" class="btn btn-sm" data-action="fp-random">아무 두 단어</button><span class="free-msg" id="fp-msg"></span></div>';
@@ -569,8 +756,8 @@
     var dist = bfsFrom(b);
     var d = dist[a];
     if (d < 1) { if (msg) msg.textContent = '이 두 단어는 이번 주 데이터에서 이어지지 않습니다. 다른 단어를 골라 보세요.'; return; }
-    if (d === 1) { if (msg) msg.textContent = '두 단어가 바로 이어집니다(1단계). 시작과 도착을 다르게 골라 보세요.'; return; }
-    if (d > 6) { if (msg) msg.textContent = '두 단어가 ' + d + '단계로 멀어 조금 어렵습니다. 다른 단어를 골라 보세요.'; return; }
+    if (d === 1) { if (msg) msg.textContent = '두 단어가 바로 이어집니다(1칸). 출발과 목표를 다르게 골라 보세요.'; return; }
+    if (d > 6) { if (msg) msg.textContent = '두 단어가 ' + d + '칸으로 멀어 조금 어렵습니다. 다른 단어를 골라 보세요.'; return; }
     startFreeGame(a, b, d);
   }
   function startFreeGame(a, b, d) {
@@ -632,7 +819,8 @@
   function startGame(P, mode) {
     S = {
       P: P, path: [P.start], hintUsed: false, hint: null, status: 'playing',
-      distEnd: bfsFrom(P.end), mode: mode
+      distEnd: bfsFrom(P.end), mode: mode,
+      nv: { q: '', kind: 'all', sort: 'strength', expanded: false }
     };
     if (!P.path) {
       P.path = greedyPathToEnd(P.start, P.end, S.distEnd);
@@ -653,27 +841,99 @@
     }
   }
 
-  // ---------- first-visit tutorial ----------
+  // ---------- first-visit tutorial (real 2-hop pathfinding try, no fake options) ----------
   var TUT = { lastFocus: null };
+  var TUTD = null;   // tutorial data from #tut-data
+  var TUTS = null;   // tutorial session {cur, path[], lastKey, done}
+
   function tutorialSeen() {
     try { return localStorage.getItem(TUT_KEY) === '1'; } catch (e) { return false; }
   }
   function markTutorialSeen() {
     try { localStorage.setItem(TUT_KEY, '1'); } catch (e) { /* storage may be unavailable */ }
   }
-  function koParticle(word, withBatchim, withoutBatchim) {
-    var s = String(word || '');
-    if (!s) return withoutBatchim;
-    var c = s.charCodeAt(s.length - 1);
-    if (c >= 0xAC00 && c <= 0xD7A3) return ((c - 0xAC00) % 28) ? withBatchim : withoutBatchim;
-    return withoutBatchim;
+  function loadTutData() {
+    var el = document.getElementById('tut-data');
+    if (!el) return null;
+    try { return JSON.parse(el.textContent); } catch (e) { return null; }
+  }
+  function tutSummaryHTML(s) {
+    if (!s) return '';
+    var bl = s.brand_links || [], cl = s.cat_links || [];
+    return '<div class="ev-line"><span class="ev-tag">' + esc(s.tag) + '</span>' +
+      '<span class="ev-model">' + esc(s.model) + '</span>' +
+      '<span class="ev-week">측정 주 ' + esc(s.week) + '</span></div>' +
+      '<p class="ev-line-q"><a class="ev-q" href="' + esc(s.question_url) + '" target="_blank" rel="noopener">' + esc(s.question) + '</a></p>' +
+      (s.quote ? '<blockquote>' + esc(s.quote) + '</blockquote>' : '') +
+      (s.source_url ? '<div class="ev-line"><span class="ev-tag">같은 출처</span><a class="ev-url" href="' + esc(s.source_url) + '" target="_blank" rel="noopener nofollow">' + esc(s.source_label) + '</a></div>' : '') +
+      '<div class="ev-links">' +
+      (bl.length >= 2 ? '<span>GenRank 브랜드: <a href="' + esc(bl[0].url) + '" target="_blank" rel="noopener">' + esc(bl[0].name) + '</a> → <a href="' + esc(bl[1].url) + '" target="_blank" rel="noopener">' + esc(bl[1].name) + '</a></span>' : '') +
+      '<span>GenRank 분야: ' + cl.map(function (c) { return '<a href="' + esc(c.url) + '" target="_blank" rel="noopener">' + esc(c.name) + '</a>'; }).join(', ') + '</span>' +
+      '<span>GenRank 질문: <a href="' + esc(s.question_url) + '" target="_blank" rel="noopener">질문 페이지</a></span>' +
+      '<span>측정 주 ' + esc(s.week) + '</span>' +
+      '</div>';
+  }
+  function tutReset() {
+    if (!TUTD) TUTD = loadTutData();
+    if (!TUTD) return;
+    TUTS = { cur: TUTD.start, path: [TUTD.start], lastKey: null, done: false };
+    renderTut();
+  }
+  function renderTut() {
+    var ov = $('#tutorial');
+    if (!ov || !TUTD || !TUTS) return;
+    var nodes = TUTD.nodes;
+    var pathEl = $('#tut-path', ov);
+    if (pathEl) pathEl.textContent = TUTS.path.map(function (id) { return nodes[String(id)].name; }).join(' → ');
+    var evEl = $('#tut-ev', ov);
+    if (evEl) {
+      if (TUTS.lastKey && TUTD.ev[TUTS.lastKey]) { evEl.innerHTML = tutSummaryHTML(TUTD.ev[TUTS.lastKey]); evEl.hidden = false; }
+      else { evEl.innerHTML = ''; evEl.hidden = true; }
+    }
+    var optEl = $('#tut-options', ov);
+    var msg = $('#tut-msg', ov);
+    var backBtn = $('[data-tut="back"]', ov);
+    var resEl = $('#tut-result', ov);
+    var cur = TUTS.cur, goal = TUTD.goal;
+    if (TUTS.done) {
+      if (optEl) { optEl.innerHTML = ''; optEl.hidden = true; }
+      if (msg) msg.textContent = '';
+      if (resEl) {
+        resEl.hidden = false;
+        resEl.innerHTML = '<p class="tut-success">성공! ' + (TUTS.path.length - 1) + '칸 만에 도착 (최단 ' + TUTD.optimal + '칸)</p>' +
+          '<p class="tut-success-sub">이제 오늘의 퍼즐에서 직접 이어 보세요.</p>';
+      }
+      if (backBtn) backBtn.hidden = false;
+      return;
+    }
+    if (resEl) { resEl.hidden = true; resEl.innerHTML = ''; }
+    if (optEl) {
+      var adj = TUTD.adj[String(cur)] || [];
+      optEl.hidden = adj.length === 0;
+      optEl.innerHTML = adj.map(function (id) {
+        var nd = nodes[String(id)];
+        var isGoal = id === goal;
+        return '<button type="button" class="tut-opt' + (isGoal ? ' is-target' : '') + '" data-tut-node="' + id + '">' +
+          '<span>' + esc(nd.name) + '</span><span class="tut-cat">' + (isGoal ? '목표' : esc(nd.cat)) + '</span></button>';
+      }).join('');
+    }
+    if (backBtn) backBtn.hidden = TUTS.path.length <= 1;
+    if (msg) {
+      if (cur === TUTD.start) {
+        msg.textContent = '출발 ' + nodes[String(TUTD.start)].name + '와 실제로 연결된 이웃입니다. 하나를 눌러 보세요.';
+      } else if (cur === goal) {
+        msg.textContent = '';
+      } else if ((TUTD.adj[String(cur)] || []).indexOf(goal) !== -1) {
+        msg.textContent = '목표 ' + nodes[String(goal)].name + '가 바로 이웃입니다. 눌러서 도착해 보세요.';
+      } else {
+        msg.textContent = '실제로 연결된 이웃이라 여기로도 이동합니다. 튜토리얼은 2칸까지 체험하니 뒤로가기로 돌아가 다른 이웃을 눌러 보세요.';
+      }
+    }
   }
   function openTutorial(isFirst) {
     var ov = $('#tutorial');
     if (!ov) return;
-    $$('.tut-opt', ov).forEach(function (b) { b.disabled = false; b.classList.remove('is-correct', 'is-wrong'); });
-    var res = $('#tut-result', ov); if (res) res.hidden = true;
-    var wr = $('#tut-wrong', ov); if (wr) { wr.hidden = true; wr.textContent = ''; }
+    if (!TUTD) TUTD = loadTutData();
     var skip = $('[data-tut="skip"]', ov);
     if (skip) skip.textContent = isFirst ? '건너뛰기' : '닫기';
     TUT.lastFocus = document.activeElement;
@@ -681,6 +941,7 @@
     document.body.classList.add('tut-active');
     var card = $('.tut-card', ov);
     if (card) { try { card.focus({ preventScroll: true }); } catch (e) {} }
+    tutReset();
   }
   function closeTutorial(markSeen) {
     var ov = $('#tutorial');
@@ -692,34 +953,44 @@
     if (lf && lf.focus && document.contains(lf)) { try { lf.focus({ preventScroll: true }); } catch (e) {} }
     TUT.lastFocus = null;
   }
-  function tutChoose(btn) {
-    var ov = $('#tutorial');
-    if (!ov || btn.disabled) return;
-    var wr = $('#tut-wrong', ov);
-    if (btn.getAttribute('data-correct') === '1') {
-      btn.classList.add('is-correct');
-      $$('.tut-opt', ov).forEach(function (b) { if (b !== btn) b.disabled = true; });
-      if (wr) { wr.hidden = true; wr.textContent = ''; }
-      var res = $('#tut-result', ov);
-      if (res) res.hidden = false;
-    } else {
-      btn.classList.add('is-wrong');
-      btn.disabled = true;
-      if (wr) {
-        var start = ov.getAttribute('data-start') || '';
-        wr.textContent = '이 단어는 ' + start + koParticle(start, '과', '와') + ' 이어지지 않습니다. 다른 단어를 눌러 보세요.';
-        wr.hidden = false;
-      }
-    }
-  }
   function initTutorial() {
     var ov = $('#tutorial');
     if (!ov) return;
     ov.addEventListener('click', function (e) {
-      var opt = e.target.closest ? e.target.closest('[data-tut-opt]') : null;
-      if (opt) { tutChoose(opt); return; }
+      var tn = e.target.closest ? e.target.closest('[data-tut-node]') : null;
+      if (tn && TUTS && !TUTS.done && TUTD) {
+        var id = parseInt(tn.getAttribute('data-tut-node'), 10);
+        var adj = TUTD.adj[String(TUTS.cur)] || [];
+        if (adj.indexOf(id) === -1) return;
+        var a = TUTS.cur, b = id;
+        TUTS.path.push(id);
+        TUTS.cur = id;
+        TUTS.lastKey = a < b ? a + '-' + b : b + '-' + a;
+        if (id === TUTD.goal) TUTS.done = true;
+        renderTut();
+        return;
+      }
       var btn = e.target.closest ? e.target.closest('[data-tut]') : null;
-      if (btn) { closeTutorial(true); return; }
+      if (btn) {
+        var act = btn.getAttribute('data-tut');
+        if (act === 'back') {
+          if (TUTS && TUTS.path.length > 1) {
+            TUTS.path.pop();
+            TUTS.cur = TUTS.path[TUTS.path.length - 1];
+            TUTS.done = false;
+            if (TUTS.path.length > 1) {
+              var x = TUTS.path[TUTS.path.length - 2], y = TUTS.cur;
+              TUTS.lastKey = x < y ? x + '-' + y : y + '-' + x;
+            } else {
+              TUTS.lastKey = null;
+            }
+            renderTut();
+          }
+          return;
+        }
+        closeTutorial(true);
+        return;
+      }
       if (e.target === ov) closeTutorial(true);
     });
     document.addEventListener('keydown', function (e) {
@@ -747,8 +1018,23 @@
     } else if (act === 'undo') { undo(); }
     else if (act === 'hint') { hint(); }
     else if (act === 'giveup') { giveup(); }
+    else if (act === 'nv-kind') {
+      S.nv.kind = t.getAttribute('data-kind') || 'all';
+      S.nv.expanded = false;
+      renderNvList(); updateNvControls();
+    }
+    else if (act === 'nv-sort') {
+      S.nv.sort = S.nv.sort === 'name' ? 'strength' : 'name';
+      S.nv.expanded = false;
+      renderNvList(); updateNvControls();
+    }
+    else if (act === 'nv-more') {
+      S.nv.expanded = !S.nv.expanded;
+      renderNvList();
+    }
     else if (act === 'restart') {
       S.path = [S.P.start]; S.status = 'playing'; S.hintUsed = false; S.hint = null;
+      S.nv.q = ''; S.nv.expanded = false;
       renderGame();
     }
     else if (act === 'next') {
@@ -768,16 +1054,11 @@
 
   document.addEventListener('input', function (e) {
     if (e.target && e.target.id === 'nb-search') {
-      var q = norm(e.target.value);
-      var shown = 0, total = 0;
-      $$('#neighbors .neighbor[data-node]').forEach(function (b) {
-        total++;
-        var hit = !q || norm(b.getAttribute('data-name')).indexOf(q) !== -1;
-        b.hidden = !hit;
-        if (hit) shown++;
-      });
-      var c = $('#tools-count');
-      if (c) c.textContent = q ? (shown + '개 / 전체 ' + total + '개') : ('연결된 이웃 ' + total + '개');
+      if (!S || S.status !== 'playing') return;
+      S.nv.q = e.target.value;
+      S.nv.expanded = false;
+      renderNvList();
+      updateNvControls();
     }
   });
 
@@ -850,13 +1131,11 @@
   }
 
   function init() {
-    // update date texts
     var dt = $('#today-date');
     if (dt && PAGE === 'home') dt.textContent = todayLabel();
     var hasGame = !!$('#game');
     if (!hasGame) return;
     initTutorial();
-    // pre-mark today card once core loads
     loadCore().then(function (core) { markTodayCard(core.puzzles); }, function () {});
     initGame();
   }
