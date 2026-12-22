@@ -11,6 +11,7 @@
   var PAGE_PUZZLE = document.body.getAttribute('data-puzzle') || '';
 
   var STORE_KEY = 'acp.v1.records';
+  var TUT_KEY = 'acp.v1.tutorial';
   var DAY_MS = 86400000;
   var DAY0 = Math.floor(Date.UTC(2026, 11, 22) / DAY_MS); // 2026-12-22 KST
 
@@ -270,6 +271,7 @@
       '<button type="button" class="btn btn-quiet btn-sm" data-action="giveup">포기하고 정답 보기</button>' +
       '</div></div>' +
       hint +
+      '<p class="board-guide">아래 중 하나를 누르면 한 단계 이동합니다 (같은 AI 답변 또는 같은 출처로 이어진 이름).</p>' +
       '<div class="tools">' +
       '<label class="search"><span class="search-label">이웃 찾기</span><input type="search" id="nb-search" placeholder="이름으로 빨리 찾기" autocomplete="off" aria-label="이웃 이름으로 찾기"></label>' +
       '<span class="tools-count" id="tools-count">연결된 이웃 ' + (cands.length + visited.length) + '개</span>' +
@@ -567,7 +569,7 @@
     var dist = bfsFrom(b);
     var d = dist[a];
     if (d < 1) { if (msg) msg.textContent = '이 두 단어는 이번 주 데이터에서 이어지지 않습니다. 다른 단어를 골라 보세요.'; return; }
-    if (d === 1) { if (msg) msg.textContent = '두 단어가 바로 이어집니다(1단계). 시작·도착을 다르게 골라 보세요.'; return; }
+    if (d === 1) { if (msg) msg.textContent = '두 단어가 바로 이어집니다(1단계). 시작과 도착을 다르게 골라 보세요.'; return; }
     if (d > 6) { if (msg) msg.textContent = '두 단어가 ' + d + '단계로 멀어 조금 어렵습니다. 다른 단어를 골라 보세요.'; return; }
     startFreeGame(a, b, d);
   }
@@ -651,6 +653,81 @@
     }
   }
 
+  // ---------- first-visit tutorial ----------
+  var TUT = { lastFocus: null };
+  function tutorialSeen() {
+    try { return localStorage.getItem(TUT_KEY) === '1'; } catch (e) { return false; }
+  }
+  function markTutorialSeen() {
+    try { localStorage.setItem(TUT_KEY, '1'); } catch (e) { /* storage may be unavailable */ }
+  }
+  function koParticle(word, withBatchim, withoutBatchim) {
+    var s = String(word || '');
+    if (!s) return withoutBatchim;
+    var c = s.charCodeAt(s.length - 1);
+    if (c >= 0xAC00 && c <= 0xD7A3) return ((c - 0xAC00) % 28) ? withBatchim : withoutBatchim;
+    return withoutBatchim;
+  }
+  function openTutorial(isFirst) {
+    var ov = $('#tutorial');
+    if (!ov) return;
+    $$('.tut-opt', ov).forEach(function (b) { b.disabled = false; b.classList.remove('is-correct', 'is-wrong'); });
+    var res = $('#tut-result', ov); if (res) res.hidden = true;
+    var wr = $('#tut-wrong', ov); if (wr) { wr.hidden = true; wr.textContent = ''; }
+    var skip = $('[data-tut="skip"]', ov);
+    if (skip) skip.textContent = isFirst ? '건너뛰기' : '닫기';
+    TUT.lastFocus = document.activeElement;
+    ov.hidden = false;
+    document.body.classList.add('tut-active');
+    var card = $('.tut-card', ov);
+    if (card) { try { card.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  function closeTutorial(markSeen) {
+    var ov = $('#tutorial');
+    if (!ov || ov.hidden) return;
+    ov.hidden = true;
+    document.body.classList.remove('tut-active');
+    if (markSeen) markTutorialSeen();
+    var lf = TUT.lastFocus;
+    if (lf && lf.focus && document.contains(lf)) { try { lf.focus({ preventScroll: true }); } catch (e) {} }
+    TUT.lastFocus = null;
+  }
+  function tutChoose(btn) {
+    var ov = $('#tutorial');
+    if (!ov || btn.disabled) return;
+    var wr = $('#tut-wrong', ov);
+    if (btn.getAttribute('data-correct') === '1') {
+      btn.classList.add('is-correct');
+      $$('.tut-opt', ov).forEach(function (b) { if (b !== btn) b.disabled = true; });
+      if (wr) { wr.hidden = true; wr.textContent = ''; }
+      var res = $('#tut-result', ov);
+      if (res) res.hidden = false;
+    } else {
+      btn.classList.add('is-wrong');
+      btn.disabled = true;
+      if (wr) {
+        var start = ov.getAttribute('data-start') || '';
+        wr.textContent = '이 단어는 ' + start + koParticle(start, '과', '와') + ' 이어지지 않습니다. 다른 단어를 눌러 보세요.';
+        wr.hidden = false;
+      }
+    }
+  }
+  function initTutorial() {
+    var ov = $('#tutorial');
+    if (!ov) return;
+    ov.addEventListener('click', function (e) {
+      var opt = e.target.closest ? e.target.closest('[data-tut-opt]') : null;
+      if (opt) { tutChoose(opt); return; }
+      var btn = e.target.closest ? e.target.closest('[data-tut]') : null;
+      if (btn) { closeTutorial(true); return; }
+      if (e.target === ov) closeTutorial(true);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !ov.hidden) closeTutorial(true);
+    });
+    if (!tutorialSeen()) openTutorial(true);
+  }
+
   // ---------- events (delegated) ----------
   document.addEventListener('click', function (e) {
     // close free-mode suggestion lists when clicking outside a field
@@ -660,6 +737,7 @@
     var t = e.target.closest ? e.target.closest('[data-action]') : null;
     if (!t) return;
     var act = t.getAttribute('data-action');
+    if (act === 'open-tutorial') { openTutorial(false); return; }
     if (act === 'retry') { initGame(); return; }
     if (act === 'retry-evidence') { ensureEvidence().then(function () { renderGame(); }, function () { renderGame(); }); return; }
     if (!S) return;
@@ -777,6 +855,7 @@
     if (dt && PAGE === 'home') dt.textContent = todayLabel();
     var hasGame = !!$('#game');
     if (!hasGame) return;
+    initTutorial();
     // pre-mark today card once core loads
     loadCore().then(function (core) { markTodayCard(core.puzzles); }, function () {});
     initGame();

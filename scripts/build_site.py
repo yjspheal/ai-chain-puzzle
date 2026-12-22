@@ -13,6 +13,7 @@ import datetime
 import html
 import json
 import os
+import re
 import shutil
 from urllib.parse import quote
 
@@ -32,6 +33,11 @@ WEEK_START = "2026-12-20"
 BUILD_DATE = "2026-12-22"
 BUILD_DATE_KO = "2026년 12월 22일 화요일"
 ROTATION_DAY0 = datetime.date(2026, 12, 22)
+TUTORIAL = None  # set in main() from build_tutorial_data(graph, evidence, puzzles)
+
+TUTORIAL_PREFERRED_PAIRS = [("맘스터치", "메가커피")]
+TUTORIAL_DISTRACTORS = ["컴포즈커피", "스타벅스", "투썸"]
+TUTORIAL_QUOTE_MAX = 96
 
 PRETENDARD_CSS = "https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard-dynamic-subset.min.css"
 
@@ -190,6 +196,7 @@ def static_game_html(pz, cats):
         + endpoints_html(pz, cats) +
         '\n<div class="game-loading"><span class="spinner" aria-hidden="true"></span>'
         '<p>퍼즐 데이터를 불러오는 중입니다…</p>'
+        '<p class="board-guide">아래 중 하나를 누르면 한 단계 이동합니다 (같은 AI 답변 또는 같은 출처로 이어진 이름).</p>'
         '<p class="hero-sub">AI 6곳의 답변에서 함께 언급된 이름과 같은 출처를 인용한 답변을 따라, '
         + esc(pz["start_name"]) + '에서 ' + esc(pz["end_name"]) + '까지 ' + str(pz["steps"]) + '단계로 잇는 퍼즐입니다.</p>'
         '<noscript><p>이 퍼즐은 자바스크립트로 동작합니다. 브라우저에서 자바스크립트를 허용해 주세요.</p></noscript>'
@@ -255,6 +262,189 @@ def today_puzzle(puzzles):
     return plist[idx]
 
 
+# ---------------------------------------------------------------------------
+# first-visit tutorial (from the real graph + evidence snapshot)
+# ---------------------------------------------------------------------------
+def _ko_particle(word, with_batchim, without_batchim):
+    s = str(word or "")
+    if not s:
+        return without_batchim
+    c = ord(s[-1])
+    if 0xAC00 <= c <= 0xD7A3:
+        return with_batchim if (c - 0xAC00) % 28 else without_batchim
+    return without_batchim
+
+
+def _short_quote(text, max_len=TUTORIAL_QUOTE_MAX):
+    s = re.sub(r"\[\d+\]", "", str(text or "")).strip()
+    s = re.sub(r"\s+", " ", s)
+    if len(s) <= max_len:
+        return s
+    cut = s[:max_len].rsplit(" ", 1)[0].rstrip(" ,.")
+    return cut + "…"
+
+
+def build_tutorial_data(graph, evidence, puzzles):
+    """Pick one real 1-step edge with evidence for the first-visit mini try."""
+    nodes = graph["nodes"]
+    by_name = {}
+    for i, n in enumerate(nodes):
+        by_name.setdefault(n[0], i)
+    adj = {}
+    edge_keys = set()
+    for a, b, _k in graph["edges"]:
+        adj.setdefault(a, set()).add(b)
+        adj.setdefault(b, set()).add(a)
+        edge_keys.add((min(a, b), max(a, b)))
+
+    def ev_for(a, b):
+        key = "%d-%d" % (min(a, b), max(a, b))
+        ev = evidence.get("e", {}).get(key) or [[], []]
+        for rec in ev[0]:
+            q, mi, si = rec[0], rec[1], rec[2]
+            if 0 <= si < len(evidence["snippets"]):
+                qn = graph["questions"][q]
+                return {
+                    "kind": "same_answer",
+                    "tag": "같은 AI 답변",
+                    "model": graph["models"][mi][1],
+                    "question": qn[1],
+                    "question_url": GENRANK + "/q/" + quote(qn[0], safe=""),
+                    "quote": _short_quote(evidence["snippets"][si]),
+                }
+        for rec in ev[1]:
+            q1, m1, q2, m2, ui = rec
+            u = evidence["urls"][ui]
+            qn1, qn2 = graph["questions"][q1], graph["questions"][q2]
+            return {
+                "kind": "same_source",
+                "tag": "같은 출처를 함께 인용",
+                "model": graph["models"][m1][1] + ", " + graph["models"][m2][1],
+                "question": qn1[1] + " / " + qn2[1],
+                "question_url": GENRANK + "/q/" + quote(qn1[0], safe=""),
+                "source_url": u[0],
+                "quote": _short_quote(u[1] or u[2] or u[0]),
+            }
+        return None
+
+    def pick_pair():
+        for a, b in TUTORIAL_PREFERRED_PAIRS:
+            if a in by_name and b in by_name:
+                ia, ib = by_name[a], by_name[b]
+                if (min(ia, ib), max(ia, ib)) in edge_keys and ev_for(ia, ib):
+                    return ia, ib
+        tp = today_puzzle(puzzles)
+        if tp and len(tp.get("path") or []) >= 2:
+            ia, ib = tp["path"][0], tp["path"][1]
+            if (min(ia, ib), max(ia, ib)) in edge_keys and ev_for(ia, ib):
+                return ia, ib
+        best = None
+        for a, b in edge_keys:
+            if nodes[a][4] < 2 or nodes[b][4] < 2:
+                continue
+            if any(ch in nodes[a][0] + nodes[b][0] for ch in "()·"):
+                continue
+            ev = ev_for(a, b)
+            if not ev or ev["kind"] != "same_answer":
+                continue
+            score = min(nodes[a][4], nodes[b][4]) * 10 + nodes[a][4] + nodes[b][4]
+            if best is None or score > best[0]:
+                best = (score, a, b)
+        return (best[1], best[2]) if best else None
+
+    pair = pick_pair()
+    if not pair:
+        return None
+    a, b = pair
+    ev = ev_for(a, b)
+
+    dist = []
+    for nm in TUTORIAL_DISTRACTORS:
+        idx = by_name.get(nm)
+        if idx is not None and idx not in (a, b) and idx not in adj.get(a, ()):
+            dist.append(idx)
+    if len(dist) < 3:
+        cats = set(nodes[a][3]) | set(nodes[b][3])
+        pool = [i for i, n in enumerate(nodes)
+                if i not in (a, b) and i not in adj.get(a, ()) and i not in dist
+                and n[4] >= 2 and 2 <= len(n[0]) <= 10
+                and "(" not in n[0] and "·" not in n[0]
+                and (set(n[3]) & cats)]
+        pool.sort(key=lambda i: (-nodes[i][4], nodes[i][0]))
+        for i in pool:
+            dist.append(i)
+            if len(dist) >= 3:
+                break
+
+    options = [{"node": b, "name": nodes[b][0], "correct": True}]
+    for i in dist[:3]:
+        options.append({"node": i, "name": nodes[i][0], "correct": False})
+    if len(options) > 1:
+        # put the answer second so the first option is not always right
+        options = [options[1], options[0]] + options[2:]
+
+    return {
+        "week_start": graph.get("week_start"),
+        "start": {"node": a, "name": nodes[a][0], "cat": graph["cats"][nodes[a][2]][1]},
+        "answer": {"node": b, "name": nodes[b][0], "cat": graph["cats"][nodes[b][2]][1]},
+        "options": options[:4],
+        "evidence": ev,
+    }
+
+
+def tutorial_modal_html(tut, page_key):
+    start_name = tut["start"]["name"]
+    ev = tut["evidence"]
+    href = ev.get("source_url") if ev.get("kind") == "same_source" else ev.get("question_url")
+    link = ev.get("question", "")
+    meta = ('<span class="ev-tag">' + esc(ev["tag"]) + '</span>'
+            '<strong class="tut-ev-model">' + esc(ev["model"]) + '</strong>')
+    question_html = ('<p class="tut-ev-q"><a class="ev-q" href="' + esc(href) + '" target="_blank" rel="noopener'
+                     + (' nofollow' if ev.get("kind") == "same_source" else '') + '">' + esc(link) + '</a></p>')
+    opts = "".join(
+        '<button type="button" class="tut-opt" data-tut-opt data-correct="' + ("1" if o["correct"] else "0") + '">'
+        + esc(o["name"]) + '</button>'
+        for o in tut["options"])
+    cta = "오늘의 퍼즐 시작하기" if page_key == "home" else "퍼즐 시작하기"
+    return (
+        '<div class="tut-overlay" id="tutorial" hidden data-start="' + esc(start_name) + '">\n'
+        '<div class="tut-card" role="dialog" aria-modal="true" aria-labelledby="tut-title" tabindex="-1">\n'
+        '<h2 class="tut-title" id="tut-title">놀이 방법</h2>\n'
+        '<ol class="tut-rules">\n'
+        '<li>출발 단어에서 출발해, 도착 단어까지 한 칸씩 이어 갑니다.</li>\n'
+        '<li>목록의 단어는 같은 AI 답변에 함께 나왔거나 같은 출처를 인용한 이름입니다.</li>\n'
+        '<li>도착하면 각 단계가 어떤 AI 답변과 출처로 이어졌는지 근거를 볼 수 있습니다.</li>\n'
+        '</ol>\n'
+        '<div class="tut-try">\n'
+        '<p class="tut-try-title">1단계 직접 눌러 보기</p>\n'
+        '<p class="tut-try-q"><strong>' + esc(start_name) + '</strong>' + _ko_particle(start_name, "과", "와")
+        + ' 이어진 단어를 하나 눌러 보세요.</p>\n'
+        '<div class="tut-options" role="group" aria-label="1단계 보기">' + opts + '</div>\n'
+        '<p class="tut-wrong" id="tut-wrong" role="status" hidden></p>\n'
+        '<div class="tut-result" id="tut-result" hidden>\n'
+        '<p class="tut-success">이런 식으로 1단계씩 이어집니다!</p>\n'
+        '<div class="tut-ev">'
+        '<p class="tut-ev-meta">' + meta + '</p>'
+        + question_html +
+        '<blockquote>' + esc(ev["quote"]) + '</blockquote>'
+        '</div>\n'
+        '</div>\n'
+        '</div>\n'
+        '<div class="tut-actions">\n'
+        '<button type="button" class="btn btn-quiet" data-tut="skip">건너뛰기</button>\n'
+        '<button type="button" class="btn btn-primary" data-tut="start">' + cta + '</button>\n'
+        '</div>\n'
+        '</div>\n</div>\n'
+    )
+
+
+def tutorial_open_button_html():
+    if not TUTORIAL:
+        return ""
+    return ('<button type="button" class="btn tut-open" data-action="open-tutorial" '
+            'aria-haspopup="dialog" aria-controls="tutorial">놀이 방법</button>\n')
+
+
 def build_home(graph, puzzles, facts, meta):
     cats = graph["cats"]
     plist = puzzles["puzzles"]
@@ -264,8 +454,11 @@ def build_home(graph, puzzles, facts, meta):
     hero = (
         '<main class="wrap main">\n'
         '<section class="hero">\n'
+        '<div class="hero-top">\n'
         '<p class="eyebrow"><span id="hero-eyebrow-label">오늘의 퍼즐</span><span class="dot">/</span>'
         '<span class="eyebrow-date" id="today-date">' + BUILD_DATE_KO + '</span></p>\n'
+        + tutorial_open_button_html() +
+        '</div>\n'
         '<h1 class="hero-title" id="hero-title">' + esc(today["start_name"]) + '에서 ' + esc(today["end_name"]) + '까지</h1>\n'
         '<p class="hero-sub" id="hero-sub">AI 6곳이 같은 답변에서 함께 부른 이름을 따라, 시작 단어에서 도착 단어까지 이어 보세요.</p>\n'
         '<p class="hero-stats" id="hero-stats" hidden></p>\n'
@@ -293,6 +486,8 @@ def build_home(graph, puzzles, facts, meta):
     )
 
     body = hero + facts_prev + plist_sec + '</main>\n'
+    if TUTORIAL:
+        body += tutorial_modal_html(TUTORIAL, "home")
     jsonld = {
         "@context": "https://schema.org", "@type": "WebApplication",
         "name": SITE_NAME,
@@ -324,7 +519,10 @@ def build_puzzle_page(graph, puzzles, facts, meta, pz, idx):
         '<nav class="crumbs" aria-label="위치"><a href="' + base + 'index.html">오늘의 퍼즐</a><span class="sep">/</span>'
         '<a href="' + base + 'puzzles/index.html">퍼즐 목록</a><span class="sep">/</span><span>퍼즐 ' + pz["id"] + '</span></nav>\n'
         '<section class="hero">\n'
+        '<div class="hero-top">\n'
         '<p class="eyebrow">퍼즐 ' + pz["id"] + ' / 최단 ' + str(pz["steps"]) + '단계</p>\n'
+        + tutorial_open_button_html() +
+        '</div>\n'
         '<h1 class="hero-title" id="hero-title">' + esc(pz["start_name"]) + ' → ' + esc(pz["end_name"]) + '</h1>\n'
         '<p class="hero-sub" id="hero-sub">' + esc(cats[pz["start_cat"]][1]) + ' 분야의 ' + esc(pz["start_name"])
         + '에서 ' + esc(cats[pz["end_cat"]][1]) + ' 분야의 ' + esc(pz["end_name"]) + '까지, 이번 주 AI 6곳의 답변을 따라 최단 '
@@ -358,6 +556,7 @@ def build_puzzle_page(graph, puzzles, facts, meta, pz, idx):
         '<span class="pg-name">' + esc(nxt["start_name"]) + ' → ' + esc(nxt["end_name"]) + '</span></a>'
         '</nav>\n'
         '</main>\n'
+        + (tutorial_modal_html(TUTORIAL, "puzzles") if TUTORIAL else '')
     )
     jsonld = {
         "@context": "https://schema.org", "@type": "WebPage",
@@ -623,11 +822,12 @@ def make_og(graph, puzzles, out_path):
 # main
 # ---------------------------------------------------------------------------
 def main():
-    global WEEK_LABEL, WEEK_START, BUILD_DATE, BUILD_DATE_KO
+    global WEEK_LABEL, WEEK_START, BUILD_DATE, BUILD_DATE_KO, TUTORIAL
     graph = json.load(open(os.path.join(DATA, "graph.json")))
     puzzles = json.load(open(os.path.join(DATA, "puzzles.json")))
     facts = json.load(open(os.path.join(DATA, "facts.json")))
     meta = json.load(open(os.path.join(DATA, "meta.json")))
+    evidence = json.load(open(os.path.join(DATA, "evidence.json")))
     WEEK_LABEL = meta.get("week_label", WEEK_LABEL)
     WEEK_START = meta.get("week_start", WEEK_START)
     BUILD_DATE = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().isoformat()
@@ -659,6 +859,14 @@ def main():
         shutil.copy(os.path.join(SITE, "assets", name), os.path.join(DOCS, "assets", name))
     for name in ("graph.json", "evidence.json", "puzzles.json", "facts.json", "meta.json"):
         shutil.copy(os.path.join(DATA, name), os.path.join(DOCS, "data", name))
+    TUTORIAL = build_tutorial_data(graph, evidence, puzzles)
+    if TUTORIAL:
+        write("data/tutorial.json", json.dumps(TUTORIAL, ensure_ascii=False, indent=1) + "\n")
+        print("tutorial pair:", TUTORIAL["start"]["name"], "->", TUTORIAL["answer"]["name"],
+              "|", TUTORIAL["evidence"]["model"], "/", TUTORIAL["evidence"]["question"],
+              "| options:", [o["name"] for o in TUTORIAL["options"]])
+    else:
+        print("WARNING: no tutorial pair with evidence found")
     write("favicon.svg", FAVICON)
 
     # pages

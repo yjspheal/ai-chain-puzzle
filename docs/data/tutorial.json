@@ -1,0 +1,43 @@
+{
+ "week_start": "2026-12-20",
+ "start": {
+  "node": 21,
+  "name": "맘스터치",
+  "cat": "외식 프랜차이즈"
+ },
+ "answer": {
+  "node": 33,
+  "name": "메가커피",
+  "cat": "외식 프랜차이즈"
+ },
+ "options": [
+  {
+   "node": 67,
+   "name": "컴포즈커피",
+   "correct": false
+  },
+  {
+   "node": 33,
+   "name": "메가커피",
+   "correct": true
+  },
+  {
+   "node": 245,
+   "name": "스타벅스",
+   "correct": false
+  },
+  {
+   "node": 432,
+   "name": "투썸",
+   "correct": false
+  }
+ ],
+ "evidence": {
+  "kind": "same_answer",
+  "tag": "같은 AI 답변",
+  "model": "Naver AI Briefing",
+  "question": "창업하기 좋은 외식 프랜차이즈 추천해 줘",
+  "question_url": "https://www.genrank.com/ko-kr/q/restaurant-brands-best-general-7",
+  "quote": "GenRank.com 순위에서 높은 점수를 받은 브랜드로는 메가커피, 맘스터치, 한솥도시락 등이 있습니다."
+ }
+}

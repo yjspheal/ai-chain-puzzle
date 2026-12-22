@@ -26,6 +26,8 @@ AI 6곳이 같은 답변에서 함께 부른 이름을 따라, 시작 단어에�
 
 기록(완료한 퍼즐, 연속 일수)은 브라우저 `localStorage`에만 저장합니다.
 
+처음 방문한 `/`, `/puzzles/pXX/` 화면에서는 규칙 3줄과 1단계 미니 체험(실제 그래프의 `맘스터치` → `메가커피` 연결과 `evidence.json` 근거)을 담은 안내 카드가 한 번 뜹니다. 확인 여부는 `localStorage`(`acp.v1.tutorial`)에 저장하고, 제목 위 `놀이 방법` 버튼으로 언제든 다시 열 수 있습니다. 카드 내용은 `scripts/build_site.py`가 `data/graph.json`과 `data/evidence.json`에서 직접 만들어 `docs/data/tutorial.json`과 정적 HTML에 넣습니다.
+
 ## 이번 주 스냅샷 (2026-52주, 2026-12-20)
 
 | 항목 | 값 |
@@ -149,7 +151,7 @@ python3 -m http.server 8765 --directory docs
 - 순백색 바탕 `#FFFFFF`, 옅은 쿨그레이 보조면 `#F6F7F9`, `1px solid #E5E7EB` 테두리만 씁니다. 그림자, 그라데이션, 유리 효과, 색 띠 카드, 이모지 아이콘은 쓰지 않습니다.
 - 포인트 색은 딥 틸-에메랄드 `#0F766E` 하나입니다. 선택/도착 상태에는 옅은 `#F0FDFA`와 `#99F6E4` 테두리를 씁니다.
 - 글꼴은 Pretendard(jsDelivr CDN, 오픈소스 OFL)에 시스템 산세리프 폴백, 자간 `-0.02em`, 숫자는 `tabular-nums`입니다.
-- 모바일 390x844에서 가로 넘침이 없고, 버튼과 이웃 카드는 높이 44px 이상을 유지합니다. 화면 문구는 "같은 답변에서 함께 부른 이름"처럼 데이터의 의미를 그대로 적습니다.
+- 모바일 390x844에서 가로 넘침이 없고, 버튼과 이웃 카드는 높이 44px 이상을 유지합니다. 화면 문구는 "같은 답변에서 함께 부른 이름"처럼 데이터의 의미를 그대로 적습니다. 첫 방문 안내 카드도 같은 팔레트와 1px 테두리만 쓰고 그림자를 쓰지 않습니다.
 - og-image는 Pillow로 흰 바탕과 틸 포인트의 단어 사슬 그래픽을 직접 그립니다 (`og-image.png`, 1200x630).
 
 ## 검증
@@ -165,6 +167,9 @@ python3 scripts/verify_site.py https://yjspheal.github.io/ai-chain-puzzle/ downl
 `scripts/verify_site.py`는 Playwright(Chromium)로 다음을 확인합니다.
 
 - 1280x800(PC)과 390x844(모바일)에서 첫 화면, 플레이 중, 도착 결과(근거 공개) 스크린샷
+- 첫 방문(`localStorage` 비움) 상태에서 튜토리얼 카드 표시, 1단계 체험 오답/정답 피드백과 실제 근거 표시, `오늘의 퍼즐 시작하기` 닫기와 새로고침 후 재표시 안 됨, `놀이 방법` 재오픈, `Escape`/바깥 클릭/건너뛰기 닫기, `/puzzles/pXX/` 첫 방문 표시
+- 튜토리얼 카드가 1280x800과 390x844 뷰포트 안에 스크롤 없이 들어오고 버튼 높이가 44px 이상인지, `docs/data/tutorial.json`의 쌍이 `data/graph.json`의 실제 엣지이고 `data/evidence.json` 근거와 문장이 일치하는지
+- 이웃 목록 위 한 줄 안내 문구가 플레이 화면과 정적 HTML에 들어갔는지, 화면과 생성된 HTML/JS/CSS에 가운데 점(`·`)이 없는지
 - 콘솔 에러, 페이지 에러, 실패한 요청 0건
 - 모바일에서 `scrollWidth > clientWidth` 넘침 0건
 - 터치 영역 44px 미만 0건

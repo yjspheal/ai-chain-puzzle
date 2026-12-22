@@ -263,6 +263,43 @@ button { font: inherit; letter-spacing: inherit; color: inherit; }
 .footer-links { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
 .footer-links .sep { color: var(--line-strong); margin: 0 6px; }
 
+/* ---------- tutorial ---------- */
+.hero-top { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.hero-top .eyebrow { margin: 0; }
+.tut-open { min-height: 44px; padding: 6px 14px; font-size: 14px; flex: 0 0 auto; }
+
+.board-guide { margin: 16px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+.board-guide + .tools { margin-top: 8px; }
+.game-loading .board-guide { margin: 0; max-width: 560px; }
+
+.tut-overlay { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(17, 24, 39, 0.45); overflow-y: auto; }
+.tut-card { width: 100%; max-width: 520px; margin: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 22px 22px 18px; text-align: left; }
+.tut-card:focus { outline: none; }
+.tut-title { margin: 0 0 10px; font-size: 20px; letter-spacing: -0.03em; font-weight: 800; }
+.tut-rules { margin: 0 0 16px; padding-left: 20px; color: var(--ink-2); font-size: 14.5px; line-height: 1.55; }
+.tut-rules li { margin-bottom: 4px; }
+.tut-rules li:last-child { margin-bottom: 0; }
+.tut-try { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); padding: 14px 14px 12px; }
+.tut-try-title { margin: 0 0 4px; font-size: 12.5px; font-weight: 700; color: var(--accent); }
+.tut-try-q { margin: 0 0 10px; font-size: 15px; color: var(--ink); }
+.tut-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.tut-opt { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--bg); font-size: 14.5px; font-weight: 600; cursor: pointer; text-align: center; overflow-wrap: anywhere; }
+.tut-opt:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); }
+.tut-opt:disabled { opacity: 0.42; cursor: default; }
+.tut-opt.is-correct { opacity: 1; border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); }
+.tut-opt.is-wrong { opacity: 0.42; border-color: var(--line); color: var(--muted); }
+.tut-wrong { margin: 8px 0 0; font-size: 13px; color: var(--ink-2); }
+.tut-result { margin-top: 10px; }
+.tut-success { margin: 0 0 8px; font-size: 14.5px; font-weight: 700; color: var(--accent-dark); }
+.tut-ev { border: 1px solid var(--accent-line); background: var(--bg); border-radius: 9px; padding: 10px 12px; }
+.tut-ev-meta { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.tut-ev-model { font-weight: 700; color: var(--ink); }
+.tut-ev-q { margin: 4px 0 0; font-size: 12.5px; line-height: 1.5; }
+.tut-ev .ev-q { font-weight: 600; }
+.tut-ev blockquote { margin: 6px 0 0; padding: 6px 10px; border-left: 2px solid var(--accent-line); background: var(--surface); border-radius: 0 7px 7px 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
+.tut-actions { display: flex; gap: 8px; margin-top: 14px; justify-content: flex-end; flex-wrap: wrap; }
+body.tut-active { overflow: hidden; }
+
 /* ---------- responsive ---------- */
 @media (max-width: 900px) {
   .facts-preview { grid-template-columns: 1fr; }
@@ -299,4 +336,8 @@ button { font: inherit; letter-spacing: inherit; color: inherit; }
   .free-panel { padding: 16px; }
   .free-fields { grid-template-columns: 1fr; }
   .pager a { flex: 1 1 auto; }
+  .tut-card { padding: 18px 16px 14px; }
+  .tut-title { font-size: 19px; }
+  .tut-rules { font-size: 14px; }
+  .tut-actions .btn { flex: 1 1 auto; }
 }

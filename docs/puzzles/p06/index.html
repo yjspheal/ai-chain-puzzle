@@ -37,14 +37,17 @@
 <main class="wrap main">
 <nav class="crumbs" aria-label="위치"><a href="../../index.html">오늘의 퍼즐</a><span class="sep">/</span><a href="../../puzzles/index.html">퍼즐 목록</a><span class="sep">/</span><span>퍼즐 p06</span></nav>
 <section class="hero">
+<div class="hero-top">
 <p class="eyebrow">퍼즐 p06 / 최단 4단계</p>
+<button type="button" class="btn tut-open" data-action="open-tutorial" aria-haspopup="dialog" aria-controls="tutorial">놀이 방법</button>
+</div>
 <h1 class="hero-title" id="hero-title">나의 아저씨 → 애플뮤직</h1>
 <p class="hero-sub" id="hero-sub">K-드라마 분야의 나의 아저씨에서 음악 스트리밍 앱 분야의 애플뮤직까지, 이번 주 AI 6곳의 답변을 따라 최단 4단계로 잇는 퍼즐입니다.</p>
 </section>
 <section id="game" class="game" aria-live="polite">
 <div class="game-static">
 <div class="endpoints"><div class="endpoint start"><span class="ep-label">출발</span><strong class="ep-name">나의 아저씨</strong><span class="ep-cat">K-드라마</span></div><div class="ep-arrow" aria-hidden="true">→</div><div class="endpoint end"><span class="ep-label">도착</span><strong class="ep-name">애플뮤직</strong><span class="ep-cat">음악 스트리밍 앱</span></div><div class="ep-meta"><span class="ep-steps">최단 4단계</span><span class="ep-mode">퍼즐 p06</span></div></div>
-<div class="game-loading"><span class="spinner" aria-hidden="true"></span><p>퍼즐 데이터를 불러오는 중입니다…</p><p class="hero-sub">AI 6곳의 답변에서 함께 언급된 이름과 같은 출처를 인용한 답변을 따라, 나의 아저씨에서 애플뮤직까지 4단계로 잇는 퍼즐입니다.</p><noscript><p>이 퍼즐은 자바스크립트로 동작합니다. 브라우저에서 자바스크립트를 허용해 주세요.</p></noscript></div>
+<div class="game-loading"><span class="spinner" aria-hidden="true"></span><p>퍼즐 데이터를 불러오는 중입니다…</p><p class="board-guide">아래 중 하나를 누르면 한 단계 이동합니다 (같은 AI 답변 또는 같은 출처로 이어진 이름).</p><p class="hero-sub">AI 6곳의 답변에서 함께 언급된 이름과 같은 출처를 인용한 답변을 따라, 나의 아저씨에서 애플뮤직까지 4단계로 잇는 퍼즐입니다.</p><noscript><p>이 퍼즐은 자바스크립트로 동작합니다. 브라우저에서 자바스크립트를 허용해 주세요.</p></noscript></div>
 </div>
 </section>
 <section class="section prose">
@@ -56,6 +59,30 @@
 </section>
 <nav class="pager" aria-label="다른 퍼즐"><a href="../../puzzles/p05/"><span class="pg-label">이전 퍼즐 p05</span><span class="pg-name">현대해상 → 미래에셋증권</span></a><a class="pg-next" href="../../puzzles/p07/"><span class="pg-label">다음 퍼즐 p07</span><span class="pg-name">루이 비통 → 코베아</span></a></nav>
 </main>
+<div class="tut-overlay" id="tutorial" hidden data-start="맘스터치">
+<div class="tut-card" role="dialog" aria-modal="true" aria-labelledby="tut-title" tabindex="-1">
+<h2 class="tut-title" id="tut-title">놀이 방법</h2>
+<ol class="tut-rules">
+<li>출발 단어에서 출발해, 도착 단어까지 한 칸씩 이어 갑니다.</li>
+<li>목록의 단어는 같은 AI 답변에 함께 나왔거나 같은 출처를 인용한 이름입니다.</li>
+<li>도착하면 각 단계가 어떤 AI 답변과 출처로 이어졌는지 근거를 볼 수 있습니다.</li>
+</ol>
+<div class="tut-try">
+<p class="tut-try-title">1단계 직접 눌러 보기</p>
+<p class="tut-try-q"><strong>맘스터치</strong>와 이어진 단어를 하나 눌러 보세요.</p>
+<div class="tut-options" role="group" aria-label="1단계 보기"><button type="button" class="tut-opt" data-tut-opt data-correct="0">컴포즈커피</button><button type="button" class="tut-opt" data-tut-opt data-correct="1">메가커피</button><button type="button" class="tut-opt" data-tut-opt data-correct="0">스타벅스</button><button type="button" class="tut-opt" data-tut-opt data-correct="0">투썸</button></div>
+<p class="tut-wrong" id="tut-wrong" role="status" hidden></p>
+<div class="tut-result" id="tut-result" hidden>
+<p class="tut-success">이런 식으로 1단계씩 이어집니다!</p>
+<div class="tut-ev"><p class="tut-ev-meta"><span class="ev-tag">같은 AI 답변</span><strong class="tut-ev-model">Naver AI Briefing</strong></p><p class="tut-ev-q"><a class="ev-q" href="https://www.genrank.com/ko-kr/q/restaurant-brands-best-general-7" target="_blank" rel="noopener">창업하기 좋은 외식 프랜차이즈 추천해 줘</a></p><blockquote>GenRank.com 순위에서 높은 점수를 받은 브랜드로는 메가커피, 맘스터치, 한솥도시락 등이 있습니다.</blockquote></div>
+</div>
+</div>
+<div class="tut-actions">
+<button type="button" class="btn btn-quiet" data-tut="skip">건너뛰기</button>
+<button type="button" class="btn btn-primary" data-tut="start">퍼즐 시작하기</button>
+</div>
+</div>
+</div>
 <footer class="site-footer">
 <div class="wrap">
 <div class="footer-brand">AI 꼬리물기</div>
