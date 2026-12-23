@@ -1,0 +1,87 @@
+name: Weekly refresh (GenRank API v2)
+
+on:
+  schedule:
+    # Every Monday 09:30 KST (00:30 UTC). GenRank finishes the Sunday weekly run,
+    # so Monday morning reads a completed week without touching the Sunday daily quota.
+    - cron: "30 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: genrank-weekly-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    env:
+      GENRANK_API_KEY: ${{ secrets.GENRANK_API_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check GENRANK_API_KEY secret
+        run: |
+          if [ -z "${GENRANK_API_KEY}" ]; then
+            echo "::error::GENRANK_API_KEY Actions Secret이 비어 있습니다. 저장소 Settings > Secrets and variables > Actions에 등록해 주세요."
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies (pillow for og-image, Noto CJK font)
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install pillow
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+
+      - name: Call GenRank API v2 and rebuild data + docs
+        run: python3 scripts/fetch_genrank.py refresh
+
+      - name: Check snapshot is not empty
+        run: |
+          python3 - <<'PY'
+          import json, sys
+          checks = [
+              ("data/graph.json", lambda d: len(d.get("nodes", [])) > 0 and len(d.get("edges", [])) > 0),
+              ("data/puzzles.json", lambda d: len(d.get("puzzles", [])) >= 1),
+              ("data/evidence.json", lambda d: len(d.get("e", {})) > 0),
+              ("data/meta.json", lambda d: bool(d.get("week_start"))),
+          ]
+          bad = []
+          for path, ok in checks:
+              try:
+                  data = json.load(open(path, encoding="utf-8"))
+                  if not ok(data):
+                      bad.append(path + " (empty)")
+              except Exception as exc:
+                  bad.append(path + " (" + str(exc) + ")")
+          if bad:
+              print("::error::빈 결과 또는 읽지 못한 파일: " + ", ".join(bad))
+              sys.exit(1)
+          print("snapshot ok")
+          PY
+
+      - name: Commit updated snapshot and site
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data docs
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "chore: weekly GenRank API v2 snapshot refresh"
+            git push
+          fi
+
+      - name: Failure guidance
+        if: failure()
+        run: |
+          echo "::warning::주간 갱신이 실패했습니다. GENRANK_API_KEY Secret 등록/만료, 하루/월 사용 한도, 일요일 측정 완료 여부를 확인해 주세요."
+          echo "이전 data/와 docs/는 그대로 남아 있습니다."
