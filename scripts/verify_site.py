@@ -501,6 +501,40 @@ def main():
                 hasOldUsage: !!q('#ep-usage') };
         }""")
 
+    def src_strip_info(page):
+        return page.evaluate("""() => {
+            const s = document.querySelector('.src-strip');
+            if (!s) return null;
+            const links = [...s.querySelectorAll('a')].map(a => ({ text: a.textContent.trim(), href: a.href }));
+            return {
+                links: links,
+                e: links.filter(x => x.href.includes('/ko-kr/e/')).length,
+                c: links.filter(x => x.href.includes('/ko-kr/c/')).length,
+                q: links.filter(x => x.href.includes('/ko-kr/q/')).length,
+                week: s.innerText.includes('2026-52주 (2026-12-20)'),
+                text: s.innerText.replace(/\\s+/g, ' ').slice(0, 300),
+                visible: s.getBoundingClientRect().height > 0
+            };
+        }""")
+
+    def next_actions_info(page):
+        return page.evaluate("""() => {
+            const n = document.querySelector('#next-actions');
+            if (!n) return null;
+            const r = n.getBoundingClientRect();
+            return {
+                visible: r.height > 0,
+                title: (n.querySelector('.na-title') || {}).textContent || '',
+                brands: [...n.querySelectorAll('.na-brand')].map(a => ({ text: a.textContent.trim(), href: a.href })),
+                cats: [...n.querySelectorAll('.na-cat')].map(a => ({ text: a.textContent.trim(), href: a.href })),
+                questions: [...n.querySelectorAll('.na-q')].map(a => ({ text: a.textContent.trim(), href: a.href })),
+                rows: [...n.querySelectorAll('.pc-row')].map(r => r.innerText.replace(/\\n/g, ' / ')),
+                copyBtn: !!n.querySelector('[data-action="copy-result"]'),
+                wellFormed: [...n.querySelectorAll('a')].every(a => a.href.startsWith('https://www.genrank.com/ko-kr/')),
+                overflowW: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+            };
+        }""")
+
     def layout(page):
         return page.evaluate("""() => {
             const rect = s => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect();
@@ -797,6 +831,13 @@ def main():
         g = report["game"]
         g["tutorial_hidden"] = page.locator("#tutorial").is_hidden()
         g["start_bar"] = bar_info(page)
+        g["src_strip"] = src_strip_info(page)
+        check(g["src_strip"] is not None and g["src_strip"]["visible"] and g["src_strip"]["e"] == 2 and g["src_strip"]["c"] == 2 and g["src_strip"]["q"] == 2 and g["src_strip"]["week"],
+              "first screen src-strip: GenRank brand/category/question direct links + 측정 주", g["src_strip"])
+        check(any('하나은행' in x["text"] for x in g["src_strip"]["links"])
+              and any('DB손해보험' in x["text"] for x in g["src_strip"]["links"])
+              and any("/ko-kr/e/" in x["href"] for x in g["src_strip"]["links"]),
+              "src-strip links to p01 start/goal GenRank brand pages", g["src_strip"]["links"])
         layout_start = layout(page)
         report["layout"]["desktop_start"] = layout_start
         report["layout"]["desktop_start"]["choices"] = choices(page)
@@ -1033,6 +1074,18 @@ def main():
         page.wait_for_selector(".result .step-card", timeout=20000)
         time.sleep(0.3)
         g["result_title"] = page.inner_text("#result-title")
+        g["result_next_actions"] = next_actions_info(page)
+        na = g["result_next_actions"]
+        check(na is not None and na["visible"] and na["title"] == "다음 할 일", "result shows 다음 할 일 card", na)
+        check(na["brands"] and len(na["brands"]) == len(p01["path_names"]) and all(b["href"].startswith(GENRANK + "/e/") for b in na["brands"]),
+              "next actions: each visited brand links to its GenRank brand page", [b["text"] for b in na["brands"]] if na else None)
+        check(na["cats"] and len(na["cats"]) == len(p01["path_names"]) and all(c["href"].startswith(GENRANK + "/c/") for c in na["cats"]),
+              "next actions: each brand has a GenRank field ranking link", na["cats"][:2] if na else None)
+        check(len(na["rows"]) == 2 and "내가 찾은 경로" in na["rows"][0] and "AI 최단 경로" in na["rows"][1],
+              "next actions: 내가 찾은 경로 vs AI 최단 경로 comparison", na["rows"])
+        check(len(na["questions"]) >= 3 and all(q["href"].startswith(GENRANK + "/q/") for q in na["questions"]),
+              "next actions: path question original page links", [q["text"] for q in na["questions"]] if na else None)
+        check(na["copyBtn"] and na["wellFormed"], "next actions: share button + all links point to GenRank.com", na["copyBtn"] if na else None)
         g["result_kicker"] = page.inner_text(".result-kicker")
         g["result_meta"] = page.inner_text(".result-meta")
         g["result_badge"] = page.inner_text(".result-badge")
@@ -1127,6 +1180,12 @@ def main():
         ml["locked_all_disabled"] = pm.evaluate("() => { const b = [...document.querySelectorAll('.neighbors-locked .neighbor')]; return b.length > 0 && b.every(x => x.disabled); }")
         ml["gameover_bar"] = bar_info(pm)
         ml["gameover_last_ev_visible"] = pm.locator("#last-ev").is_visible()
+        ml["gameover_next_actions"] = next_actions_info(pm)
+        check(ml["gameover_next_actions"] is not None and ml["gameover_next_actions"]["visible"]
+              and len(ml["gameover_next_actions"]["rows"]) == 2
+              and "도착 못 함" in ml["gameover_next_actions"]["rows"][0]
+              and "AI 최단 경로" in ml["gameover_next_actions"]["rows"][1],
+              "game over card also has 다음 할 일 with 내 경로 vs AI 최단 경로", ml["gameover_next_actions"]["rows"] if ml["gameover_next_actions"] else None)
         check(ml["warn_at_2_visible"] and ml["warn_color"] == "rgb(180, 83, 9)" and ml["warn_bg"] == "rgb(254, 243, 199)",
               "amber warning at remaining 2 (#B45309 / #FEF3C7)", [ml["warn_at_2_visible"], ml["warn_color"], ml["warn_bg"]])
         check(ml["gameover_at_4"] == 0 and ml["gameover_visible"], "game over appears only at remaining 0")
@@ -1337,6 +1396,13 @@ def main():
         time.sleep(0.3)
         g["mobile_result_title"] = page.inner_text("#result-title")
         check(g["mobile_result_title"] == "성공! %d칸 만에 도착 (최단 %d칸)" % (p01["steps"], p01["steps"]), "mobile p01 win", g["mobile_result_title"])
+        g["mobile_result_next_actions"] = next_actions_info(page)
+        mna = g["mobile_result_next_actions"]
+        check(mna is not None and mna["visible"] and len(mna["brands"]) >= len(p01["path_names"])
+              and len(mna["rows"]) == 2 and len(mna["questions"]) >= 3 and not mna["overflowW"],
+              "mobile result: 다음 할 일 card with brand links, compare rows and question links, no overflow",
+              {"brands": len(mna["brands"]), "rows": len(mna["rows"]), "q": len(mna["questions"]), "overflow": mna["overflowW"]} if mna else None)
+        g["mobile_start_src_strip"] = src_strip_info(page)
         overflow(page, "mobile-result")
         dot_in_chrome(page, "mobile-result")
         page.evaluate("document.querySelector('.result').scrollIntoView({block:'start'})")
@@ -1403,6 +1469,19 @@ def main():
     report["static_html"] = {
         "index_has_play_board": 'class="game play-board"' in idx_html,
         "index_has_no_hero_title_heading": "hero-sub" not in idx_html,
+        "index_has_no_loading_placeholder": ("불러오는 중" not in idx_html),
+        "index_static_has_p01_words": (p01["start_name"] in idx_html and p01["end_name"] in idx_html),
+        "index_static_has_8_tiles": (len(re.findall(r'class="neighbor[^"]*"[^>]*data-action="pick" data-node="\d+"', idx_html)) == 8),
+        "index_static_has_src_strip": ("class=\"src-strip\"" in idx_html and "/ko-kr/e/" in idx_html and "/ko-kr/c/" in idx_html and "/ko-kr/q/" in idx_html),
+        "index_has_intro_line": ("class=\"intro-line\"" in idx_html and "class=\"intro-note\"" in idx_html),
+        "p01_has_no_loading_placeholder": ("불러오는 중" not in p01_html),
+        "p01_static_has_8_tiles": (len(re.findall(r'class="neighbor[^"]*"[^>]*data-action="pick" data-node="\d+"', p01_html)) == 8),
+        "p01_static_has_src_strip": ("class=\"src-strip\"" in p01_html and "/ko-kr/q/" in p01_html),
+        "appjs_has_next_actions": all(x in appjs_txt for x in ("next-actions", "다음 할 일", "내가 찾은 경로", "AI 최단 경로", "copy-result")),
+        "appjs_has_src_strip": ("function srcStripHTML" in appjs_txt and "src-strip" in appjs_txt),
+        "appjs_has_slow_and_retry": all(x in appjs_txt for x in ("slow-note", "fetchErrorText", "다시 시도", "다시 불러오기")),
+        "css_has_next_actions_and_src_strip": all(x in css_txt for x in (".src-strip", ".next-actions", ".path-compare", ".na-brands")),
+        "appjs_no_daily_rotation": "dailyPuzzle" not in appjs_txt,
         "index_has_tutorial": 'id="tutorial"' in idx_html,
         "index_has_tut_data": 'id="tut-data"' in idx_html,
         "index_has_open_button": 'data-action="open-tutorial"' in idx_html,
@@ -1482,6 +1561,16 @@ def main():
         if st != 200:
             report["links_broken"].append({"url": target, "status": st})
     check(not report["links_broken"], "no broken internal links", report["links_broken"][:5])
+
+    # static HTML first board must equal the deterministic model board (app.js redraw)
+    static_nodes = [int(x) for x in re.findall(r'class="neighbor[^"]*"[^>]*data-action="pick" data-node="(\d+)"', idx_html)]
+    model_start = select(p01["start"], p01, [p01["start"]], dist01)
+    report["static_html_board_equals_model"] = (static_nodes == model_start)
+    report["static_board_nodes"] = static_nodes
+    check(report["static_html_board_equals_model"], "static HTML first board equals the deterministic JS board",
+          {"static": static_nodes, "model": model_start})
+    p01_static_nodes = [int(x) for x in re.findall(r'class="neighbor[^"]*"[^>]*data-action="pick" data-node="(\d+)"', p01_html)]
+    check(p01_static_nodes == model_start, "p01 page static board equals deterministic model", p01_static_nodes)
 
     # ---------- global error / overflow checks ----------
     check(not report["console_errors"], "no console errors", report["console_errors"][:3])

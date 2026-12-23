@@ -49,12 +49,21 @@
     var timer = setTimeout(function () { ctrl.abort(); }, timeout);
     return fetch(url, { signal: ctrl.signal, cache: 'no-cache' }).then(function (r) {
       clearTimeout(timer);
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
+      if (!r.ok) { var e = new Error('HTTP ' + r.status); e.kind = 'http'; e.status = r.status; throw e; }
+      return r.json().catch(function () { var e2 = new Error('JSON'); e2.kind = 'json'; throw e2; });
     }, function (err) {
       clearTimeout(timer);
-      throw err;
+      var e = new Error('fetch');
+      e.kind = (err && err.name === 'AbortError') ? 'timeout' : 'network';
+      throw e;
     });
+  }
+  function fetchErrorText(err) {
+    if (!err) return '네트워크 연결을 확인하고 다시 시도해 주세요.';
+    if (err.kind === 'timeout') return '응답이 15초 안에 오지 않았습니다. 네트워크가 느리거나 잠시 끊긴 것 같습니다.';
+    if (err.kind === 'http') return '서버가 HTTP ' + err.status + ' 오류를 돌려줬습니다. 잠시 후 다시 시도해 주세요.';
+    if (err.kind === 'json') return '받은 데이터를 읽지 못했습니다. 잠시 후 다시 시도해 주세요.';
+    return '네트워크 연결을 확인하고 다시 시도해 주세요.';
   }
 
   var CORE = null;     // { graph, puzzles }
@@ -283,13 +292,10 @@
     el.innerHTML = (st > 0 ? '연속 <strong>' + st + '일</strong> / ' : '') + '완료한 퍼즐 <strong>' + total + '개</strong>';
   }
 
-  // ---------- daily puzzle ----------
-  function dailyPuzzle(puzzles) {
-    var list = puzzles.puzzles;
-    var n = list.length;
-    if (!n) return null;
-    var idx = ((dayNumberKST() - DAY0) % n + n) % n;
-    return list[idx];
+  // ---------- home puzzle: the representative p01 (same puzzle as the static HTML) ----------
+  function firstPuzzle(puzzles) {
+    var list = (puzzles && puzzles.puzzles) || [];
+    return list.length ? list[0] : null;
   }
 
   // ---------- hero update (topline label only; start→goal lives in the game bar) ----------
@@ -309,19 +315,59 @@
 
   // ---------- game rendering ----------
   function loadingHTML() {
-    return '<div class="game-loading"><span class="spinner" aria-hidden="true"></span><p>퍼즐 데이터를 불러오는 중입니다…</p></div>';
+    return '<div class="game-loading"><span class="spinner" aria-hidden="true"></span>' +
+      '<p id="loading-text">퍼즐 데이터를 불러오는 중입니다…</p>' +
+      '<div class="slow-note" id="slow-note" hidden><p>응답이 평소보다 늦어지고 있습니다. 잠시만 기다려 주시거나 다시 시도해 주세요.</p>' +
+      '<button type="button" class="btn btn-sm" data-action="retry">다시 시도</button></div></div>';
   }
   function errorHTML(msg) {
     return '<div class="game-error" role="alert"><h2>퍼즐 데이터를 불러오지 못했습니다</h2><p>' + esc(msg || '네트워크 연결을 확인하고 다시 시도해 주세요.') + '</p>' +
+      '<p class="err-detail">이전에 받아 둔 화면은 그대로 있고, 다시 시도하면 이번 주 데이터를 새로 받습니다.</p>' +
       '<p><button type="button" class="btn btn-primary" data-action="retry">다시 시도</button></p></div>';
   }
-  function emptyHTML() {
+  function emptyHTML(kind) {
+    if (kind === 'graph') {
+      return '<div class="game-empty"><h2>이번 주 데이터가 비어 있습니다</h2><p>측정 주가 바뀌는 중일 수 있습니다. 잠시 후 다시 불러와 주세요.</p>' +
+        '<p><button type="button" class="btn btn-primary" data-action="retry">다시 불러오기</button></p></div>';
+    }
     return '<div class="game-empty"><h2>이번 주에는 열 수 있는 퍼즐이 없습니다</h2><p>측정 주가 바뀌는 중일 수 있습니다. 잠시 후 다시 불러와 주세요.</p>' +
       '<p><button type="button" class="btn btn-primary" data-action="retry">다시 불러오기</button></p></div>';
   }
 
   function maxMovesOf(P) { return P.steps + 2; }
   function remainingMoves() { return Math.max(0, maxMovesOf(S.P) - (S.path.length - 1)); }
+
+  // Direct GenRank.com pages for the start and goal words: brand page, field ranking, question.
+  function endpointSrcLinks(nodeIdx, otherIdx) {
+    var n = M.nodes[nodeIdx];
+    var out = { name: n.name, brandUrl: eUrl(n), cat: catName(n.cat), catUrl: catUrl(n.cat), question: null };
+    if (otherIdx != null) {
+      var ev = edgeEv(nodeIdx, otherIdx);
+      if (ev) {
+        var A = ev[0] || [], B = ev[1] || [];
+        var qi = A.length ? A[0][0] : (B.length ? B[0][0] : null);
+        if (qi != null && M.questions[qi]) {
+          var qn = M.questions[qi];
+          out.question = { text: qn[1], url: qUrl(qn) };
+        }
+      }
+    }
+    return out;
+  }
+  function srcStripHTML(P) {
+    var path = P.path || [];
+    var s = endpointSrcLinks(P.start, path.length > 1 ? path[1] : null);
+    var e = endpointSrcLinks(P.end, path.length > 1 ? path[path.length - 2] : null);
+    function row(label, d) {
+      return '<div class="src-row"><span class="src-k">' + label + '</span>' +
+        '<a class="src-pill src-brand" href="' + esc(d.brandUrl) + '" target="_blank" rel="noopener" title="GenRank.com 브랜드 페이지">' + esc(d.name) + '</a>' +
+        '<a class="src-pill" href="' + esc(d.catUrl) + '" target="_blank" rel="noopener" title="GenRank.com 질문 분야 순위">' + esc(d.cat) + ' 순위</a>' +
+        (d.question ? '<a class="src-pill src-q" href="' + esc(d.question.url) + '" target="_blank" rel="noopener" title="GenRank.com 질문 페이지">' + esc(d.question.text) + '</a>' : '') +
+        '</div>';
+    }
+    return '<div class="src-strip" aria-label="이 퍼즐이 나온 GenRank.com 페이지">' + row('출발', s) + row('목표', e) +
+      '<p class="src-week">출처: GenRank.com / 측정 주 ' + esc(weekText()) + '</p></div>';
+  }
 
   function endpointsHTML(P, curSteps, opts) {
     opts = opts || {};
@@ -338,7 +384,7 @@
       '<div class="gt-meta">' +
       '<span class="ep-steps' + wc + '" id="ep-progress">' + badge + '</span>' +
       '<span class="ep-optimal" id="ep-optimal">최단 ' + P.steps + '칸</span>' +
-      '</div></div>';
+      '</div></div>' + srcStripHTML(P);
   }
 
   function pathbarHTML(P, path) {
@@ -729,6 +775,7 @@
       '<button type="button" class="btn" data-action="show-optimal">최단 경로 보기</button>' +
       '</div></div>' +
       lastEvHTML() +
+      nextActionsHTML(P, path, P.path || path) +
       '<div class="neighbors neighbors-locked" id="neighbors" data-tags="' + (plan.show ? 'shown' : 'hidden') + '" aria-disabled="true">' + locked + '</div>' +
       '</div>';
   }
@@ -755,14 +802,80 @@
 
   function nextPuzzle(P) {
     var list = CORE.puzzles.puzzles;
-    if (P.free) return dailyPuzzle(CORE.puzzles);
+    if (P.free) return firstPuzzle(CORE.puzzles);
     var i = list.findIndex(function (x) { return x.id === P.id; });
     return list[(i + 1) % list.length];
+  }
+
+  // ---------- next actions (result screen: what to do right after the puzzle) ----------
+  function edgeQuestions(path) {
+    var qSeen = {}, out = [];
+    function addQ(qn) {
+      if (!qn || !qn[0]) return;
+      var u = qUrl(qn);
+      if (qSeen[u]) return;
+      qSeen[u] = true;
+      out.push({ text: qn[1], url: u });
+    }
+    for (var i = 0; i < path.length - 1; i++) {
+      var ev = edgeEv(path[i], path[i + 1]);
+      if (!ev) continue;
+      var A = ev[0] || [], B = ev[1] || [];
+      if (A.length) addQ(M.questions[A[0][0]]);
+      if (B.length) { addQ(M.questions[B[0][0]]); addQ(M.questions[B[0][2]]); }
+    }
+    return out;
+  }
+  function pathCompareHTML(P, myPath, optPath, stateLabel) {
+    var mySteps = myPath.length - 1;
+    var optSteps = optPath.length - 1;
+    function names(p) { return p.map(function (i) { return M.nodes[i].name; }).join(' → '); }
+    var same = myPath.join(',') === optPath.join(',');
+    var myBadge = (mySteps === 0 ? '이동 없음' : mySteps + '칸') + (stateLabel ? ' / ' + stateLabel : '');
+    return '<div class="path-compare">' +
+      '<div class="pc-row is-mine"><div class="pc-head"><span class="pc-k">내가 찾은 경로</span><span class="pc-v">' + esc(myBadge) + '</span></div>' +
+      '<div class="pc-path">' + esc(names(myPath)) + '</div></div>' +
+      '<div class="pc-row is-opt"><div class="pc-head"><span class="pc-k">AI 최단 경로</span><span class="pc-v">' + optSteps + '칸</span></div>' +
+      '<div class="pc-path">' + esc(names(optPath)) + '</div></div>' +
+      (same ? '<p class="pc-note">내가 찾은 경로가 AI 최단 경로와 같습니다.</p>' : '') +
+      '</div>';
+  }
+  function nextActionsHTML(P, myPath, optPath) {
+    var opt = optPath || P.path || myPath;
+    var nodeOrder = [], seenN = {};
+    function addNode(i) { if (!seenN[i]) { seenN[i] = true; nodeOrder.push(i); } }
+    myPath.forEach(addNode); opt.forEach(addNode);
+    var brandItems = nodeOrder.map(function (i) {
+      var n = M.nodes[i];
+      return '<li class="na-brand-item"><a class="na-brand" href="' + esc(eUrl(n)) + '" target="_blank" rel="noopener" title="GenRank.com 브랜드 페이지">' + esc(n.name) + '</a>' +
+        '<a class="na-cat" href="' + esc(catUrl(n.cat)) + '" target="_blank" rel="noopener" title="GenRank.com 질문 분야 순위">' + esc(shortCat(n.cat)) + ' 순위</a></li>';
+    }).join('');
+    var qSeen = {}, qs = [];
+    function collect(path) {
+      edgeQuestions(path).forEach(function (q) { if (!qSeen[q.url]) { qSeen[q.url] = true; qs.push(q); } });
+    }
+    collect(myPath); collect(opt);
+    var qItems = qs.map(function (q) {
+      return '<li><a class="na-q" href="' + esc(q.url) + '" target="_blank" rel="noopener">' + esc(q.text) + '</a></li>';
+    }).join('');
+    var lastNode = myPath[myPath.length - 1];
+    var stateLabel = (lastNode === P.end) ? '도착' : '도착 못 함';
+    return '<section class="next-actions" id="next-actions" aria-labelledby="next-actions-title">' +
+      '<div class="na-head"><h3 class="na-title" id="next-actions-title">다음 할 일</h3>' +
+      '<button type="button" class="btn btn-sm na-share-btn" data-action="copy-result">결과 공유하기 (텍스트 복사)</button></div>' +
+      '<div class="na-block"><p class="na-k">경유한 브랜드, GenRank.com에서 비교하기</p>' +
+      '<ul class="na-brands">' + brandItems + '</ul></div>' +
+      '<div class="na-block"><p class="na-k">내가 찾은 경로 vs AI 최단 경로</p>' + pathCompareHTML(P, myPath, opt, stateLabel) +
+      (qItems ? '<p class="na-sub">경로의 각 질문 원문 열기</p><ul class="na-questions">' + qItems + '</ul>' : '') +
+      '</div>' +
+      '</section>';
   }
 
   function resultHTML() {
     var P = S.P, path = S.path, won = S.status === 'won';
     var steps = path.length - 1, optimal = P.steps;
+    var myPath = path;
+    var optPath = P.path || path;
     var title, kicker;
     if (won) {
       kicker = '도착';
@@ -780,7 +893,7 @@
       '<p class="result-kicker">' + esc(kicker) + '</p>' +
       '<h2 class="result-title" id="result-title">' + esc(title) + '</h2>' +
       '<p class="result-meta">' + (won ? '내가 이은 경로: ' : '데이터가 보장하는 최단 경로: ') +
-      esc((won ? path : (P.path || path)).map(function (i) { return M.nodes[i].name; }).join(' → ')) + '</p>' +
+      esc((won ? path : optPath).map(function (i) { return M.nodes[i].name; }).join(' → ')) + '</p>' +
       badge +
       '</div>' +
       '<div class="result-share">' +
@@ -789,7 +902,8 @@
       '</div></div>';
 
     var evNote = (!EVID) ? '<p class="result-note">연결 근거를 불러오지 못했습니다. <button type="button" class="btn btn-sm" data-action="retry-evidence">근거 다시 불러오기</button></p>' : '';
-    var mainSteps = won ? stepsHTML(path) : stepsHTML(P.path || path);
+    var mainSteps = stepsHTML(won ? path : optPath);
+    var nextActions = nextActionsHTML(P, myPath, optPath);
 
     var alt = '';
     if (won && P.path && P.path.join(',') !== path.join(',')) {
@@ -804,7 +918,7 @@
       '<a class="btn btn-quiet" href="' + BASE + 'puzzles/index.html">퍼즐 목록</a>' +
       '</div>';
 
-    return endpointsHTML(P, path.length - 1, { final: true, finalText: won ? '도착' : '정답' }) + '<div class="result">' + head + evNote + mainSteps + alt +
+    return endpointsHTML(P, path.length - 1, { final: true, finalText: won ? '도착' : '정답' }) + '<div class="result">' + head + nextActions + evNote + mainSteps + alt +
       '<div class="copy-text" id="copy-text">' + esc(resultText()) + '</div>' + actions + '</div>';
   }
 
@@ -819,6 +933,9 @@
     } else {
       el.innerHTML = resultHTML();
     }
+    // on narrow phones the intro lines and the GenRank source strip fold away once play starts
+    // so the relation card and all 8 choices stay on the first screen
+    document.body.classList.toggle('is-playing', !!(S && S.status === 'playing' && S.path.length > 1));
     updateHeroStats();
   }
 
@@ -1304,11 +1421,22 @@
   function initGame() {
     var el = $('#game');
     if (!el) return;
-    if (!el.querySelector('.game-loading')) el.innerHTML = loadingHTML();
+    el.innerHTML = loadingHTML();
+    var slowTimer = setTimeout(function () {
+      var g = $('#game');
+      if (!g || !g.querySelector('.game-loading')) return;
+      var note = g.querySelector('#slow-note');
+      if (note) note.hidden = false;
+      var t = g.querySelector('#loading-text');
+      if (t) t.textContent = '응답이 평소보다 늦어지고 있습니다. 잠시만 기다려 주세요…';
+    }, 7000);
+    function stopSlow() { clearTimeout(slowTimer); }
     loadCore().then(function (core) {
+      stopSlow();
       M = buildModel(core.graph);
+      if (!core.graph.nodes || !core.graph.nodes.length) { el.innerHTML = emptyHTML('graph'); return; }
       var puzzles = core.puzzles;
-      if (!puzzles.puzzles || !puzzles.puzzles.length) { el.innerHTML = emptyHTML(); return; }
+      if (!puzzles.puzzles || !puzzles.puzzles.length) { el.innerHTML = emptyHTML('puzzles'); return; }
 
       var params = new URLSearchParams(window.location.search);
       var pid = PAGE_PUZZLE || params.get('p') || '';
@@ -1347,21 +1475,30 @@
             '<p><a class="btn btn-primary" href="' + BASE + 'index.html">오늘의 퍼즐</a> <a class="btn" href="' + BASE + 'puzzles/index.html">퍼즐 목록</a></p></div>';
           return;
         }
+        if (!M.nodes[p.start] || !M.nodes[p.end]) {
+          el.innerHTML = errorHTML('이 퍼즐의 단어를 이번 주 데이터에서 찾지 못했습니다. 다시 불러와 주세요.');
+          return;
+        }
         if (PAGE !== 'puzzle') setHero('puzzle', p);
         startGame(p, 'puzzle');
         return;
       }
 
-      var daily = dailyPuzzle(puzzles);
-      setHero('daily', daily);
-      startGame(daily, 'daily');
+      var first = firstPuzzle(puzzles);
+      if (!M.nodes[first.start] || !M.nodes[first.end]) {
+        el.innerHTML = errorHTML('이 퍼즐의 단어를 이번 주 데이터에서 찾지 못했습니다. 다시 불러와 주세요.');
+        return;
+      }
+      setHero('daily', first);
+      startGame(first, 'daily');
     }).catch(function (err) {
-      el.innerHTML = errorHTML('');
+      stopSlow();
+      el.innerHTML = errorHTML(fetchErrorText(err));
     });
   }
 
   function markTodayCard(puzzles) {
-    var d = dailyPuzzle(puzzles);
+    var d = firstPuzzle(puzzles);
     if (!d) return;
     $$('.puzzle-card').forEach(function (a) {
       a.classList.toggle('is-today', a.getAttribute('data-pid') === d.id);

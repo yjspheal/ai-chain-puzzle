@@ -90,6 +90,169 @@ def num(n):
     return format(int(n), ",")
 
 
+def site_text(s):
+    """Escape text for generated HTML, and keep the middle dot out of the raw file.
+
+    A node name such as DALL·E is written as an HTML entity so the browser still shows
+    the real name while generated HTML/JS/CSS files never contain the middle dot character.
+    """
+    return esc(s).replace("·", "&#183;")
+
+
+# ---------------------------------------------------------------------------
+# deterministic first board (Python copy of app.js selectNeighbors + tagPlan)
+# The static HTML must show exactly the tiles the browser script draws first.
+# ---------------------------------------------------------------------------
+MAX_CHOICES = 8
+
+
+def _i32(x):
+    x &= 0xFFFFFFFF
+    return x - 0x100000000 if x >= 0x80000000 else x
+
+
+def _imul(a, b):
+    return _i32((a & 0xFFFFFFFF) * (b & 0xFFFFFFFF))
+
+
+def _xor(a, b):
+    return _i32((a & 0xFFFFFFFF) ^ (b & 0xFFFFFFFF))
+
+
+def _or(a, b):
+    return _i32((a & 0xFFFFFFFF) | (b & 0xFFFFFFFF))
+
+
+def _ushr(a, n):
+    return (a & 0xFFFFFFFF) >> n
+
+
+def hash_seed(s):
+    h = 2166136261
+    b = str(s).encode("utf-16-le")
+    for i in range(0, len(b), 2):
+        unit = b[i] | (b[i + 1] << 8)
+        h = _xor(h, unit)
+        h = _imul(h, 16777619)
+    return h & 0xFFFFFFFF
+
+
+def _mulberry32(a):
+    state = _i32(a)
+
+    def rnd():
+        nonlocal state
+        state = _i32(state + 0x6D2B79F5)
+        t = _imul(_xor(state, _ushr(state, 15)), _or(1, state))
+        t = _xor(_i32(t + _imul(_xor(t, _ushr(t, 7)), _or(61, t))), t)
+        return (_xor(t, _ushr(t, 14)) & 0xFFFFFFFF) / 4294967296.0
+    return rnd
+
+
+def seeded_shuffle(items, seed):
+    rnd = _mulberry32(hash_seed(seed))
+    out = list(items)
+    for i in range(len(out) - 1, 0, -1):
+        j = int(rnd() * (i + 1))
+        out[i], out[j] = out[j], out[i]
+    return out
+
+
+def static_board_for(pz, graph, evidence):
+    """First-turn choices for a puzzle, identical to app.js selectNeighbors + tagPlan."""
+    nodes = graph["nodes"]
+    n = len(nodes)
+    adj = [[] for _ in range(n)]
+    for a, b, _k in graph["edges"]:
+        adj[a].append(b)
+        adj[b].append(a)
+    evmap = evidence.get("e", {})
+
+    def dist_to(src):
+        d = [-1] * n
+        d[src] = 0
+        q = [src]
+        h = 0
+        while h < len(q):
+            x = q[h]
+            h += 1
+            for y in adj[x]:
+                if d[y] < 0:
+                    d[y] = d[x] + 1
+                    q.append(y)
+        return d
+
+    def strength(cur, x):
+        ev = evmap.get("%d-%d" % (min(cur, x), max(cur, x))) or [[], []]
+        return len(ev[0]) + len(ev[1])
+
+    def repcat(cur_cat, x):
+        for c in nodes[x][3]:
+            if c != cur_cat:
+                return c
+        return nodes[x][2]
+
+    def is_bridge(cur_cat, x):
+        return any(c != cur_cat for c in nodes[x][3])
+
+    start, end = pz["start"], pz["end"]
+    dist_end = dist_to(end)
+    cur = start
+    pool = [x for x in adj[cur] if x != cur]
+    chosen = []
+
+    def add(x):
+        if x not in chosen:
+            chosen.append(x)
+
+    if end in pool:
+        add(end)
+    else:
+        cur_d = dist_end[cur]
+        sl = [x for x in pool if dist_end[x] == cur_d - 1]
+        sl.sort(key=lambda x: (-strength(cur, x), -nodes[x][4], nodes[x][0]))
+        for x in sl[:2]:
+            add(x)
+
+    cur_cat = nodes[cur][2]
+    rest = [x for x in pool if x not in chosen]
+    rest.sort(key=lambda x: (0 if is_bridge(cur_cat, x) else 1, -strength(cur, x), -nodes[x][4], nodes[x][0]))
+    counts = {}
+    for x in chosen:
+        rc = repcat(cur_cat, x)
+        counts[rc] = counts.get(rc, 0) + 1
+    remaining = list(rest)
+    cap = 1
+    while len(chosen) < MAX_CHOICES and remaining:
+        nxt = []
+        for x in remaining:
+            if len(chosen) >= MAX_CHOICES:
+                break
+            rc = repcat(cur_cat, x)
+            if counts.get(rc, 0) < cap:
+                add(x)
+                counts[rc] = counts.get(rc, 0) + 1
+            else:
+                nxt.append(x)
+        remaining = nxt
+        cap += 1
+    seed = (pz["id"] if not pz.get("free") else "free:%d-%d" % (start, end)) + ":" + str(cur)
+    choices = seeded_shuffle(chosen, seed)
+
+    tags = [repcat(cur_cat, x) for x in choices]
+    cnt = {}
+    for t in tags:
+        cnt[t] = cnt.get(t, 0) + 1
+    top = max(cnt.values()) if cnt else 0
+    dc = dist_end[cur] if dist_end else -1
+    singleton_answer = any(cnt[tags[i]] == 1 and dist_end[x] == dc - 1 for i, x in enumerate(choices))
+    show = not (top >= 6 or singleton_answer)
+    return {
+        "choices": [{"node": x, "tag_idx": tags[i], "target": x == end} for i, x in enumerate(choices)],
+        "show_tags": show,
+    }
+
+
 def pub_fact_body(text):
     """Display wording: GenRank 분야를 회사의 사업 분류(업종)처럼 부르지 않는다."""
     return str(text).replace("업종을", "산업 분야를").replace("업종", "산업 분야")
@@ -215,20 +378,106 @@ def game_top_html(pz):
     )
 
 
-def static_game_html(pz, cats):
+def endpoint_src(node_idx, other_idx, graph, evidence):
+    """GenRank.com pages that carry the data for one endpoint (brand, field ranking, question)."""
+    node = graph["nodes"][node_idx]
+    out = {
+        "name": node[0],
+        "brand_url": e_url(node),
+        "cat": graph["cats"][node[2]][1],
+        "cat_url": c_url(graph["cats"], node[2]),
+        "question": None,
+    }
+    if other_idx is not None:
+        key = "%d-%d" % (min(node_idx, other_idx), max(node_idx, other_idx))
+        ev = evidence.get("e", {}).get(key) or [[], []]
+        A, B = ev[0] or [], ev[1] or []
+        qi = A[0][0] if A else (B[0][0] if B else None)
+        if qi is not None:
+            qn = graph["questions"][qi]
+            out["question"] = {"text": qn[1], "url": q_url(qn)}
+    return out
+
+
+def src_strip_html(pz, graph, evidence):
+    """Direct GenRank.com links shown right under the puzzle header (never a plain home link)."""
+    path = pz.get("path") or []
+    first_other = path[1] if len(path) > 1 else None
+    last_other = path[-2] if len(path) > 1 else None
+    rows = []
+    for label, idx, other in (("출발", pz["start"], first_other), ("목표", pz["end"], last_other)):
+        s = endpoint_src(idx, other, graph, evidence)
+        pills = (
+            '<a class="src-pill src-brand" href="' + esc(s["brand_url"]) + '" target="_blank" rel="noopener" '
+            'title="GenRank.com 브랜드 페이지">' + site_text(s["name"]) + '</a>'
+            '<a class="src-pill" href="' + esc(s["cat_url"]) + '" target="_blank" rel="noopener" '
+            'title="GenRank.com 질문 분야 순위">' + site_text(s["cat"]) + ' 순위</a>'
+        )
+        if s["question"]:
+            pills += ('<a class="src-pill src-q" href="' + esc(s["question"]["url"]) + '" target="_blank" rel="noopener" '
+                      'title="GenRank.com 질문 페이지">' + site_text(s["question"]["text"]) + '</a>')
+        rows.append('<div class="src-row"><span class="src-k">' + label + '</span>' + pills + '</div>')
+    return (
+        '<div class="src-strip" aria-label="이 퍼즐이 나온 GenRank.com 페이지">' + "".join(rows) +
+        '<p class="src-week">출처: GenRank.com / 측정 주 ' + esc(WEEK_LABEL) + ' (' + esc(WEEK_START) + ')</p></div>'
+    )
+
+
+def static_pathbar_html(pz):
+    return (
+        '<div class="pathbar" aria-label="지금까지 이은 경로">'
+        '<span class="pchip is-start is-current">' + esc(pz["start_name"]) + '</span>'
+        '<span class="parrow" aria-hidden="true">→</span>'
+        '<span class="pchip is-end">' + esc(pz["end_name"]) + '</span>'
+        '</div>'
+    )
+
+
+def static_neighbor_tile(node_idx, tag_idx, show_tag, is_target, graph):
+    nd = graph["nodes"][node_idx]
+    tag = short_cat_name(graph["cats"][tag_idx][1])
+    name = site_text(nd[0])
+    return (
+        '<button type="button" class="neighbor' + (' is-target' if is_target else '') + '" data-action="pick" '
+        'data-node="' + str(node_idx) + '" data-name="' + name + '">'
+        '<span class="nb-name">' + name + '</span>' +
+        ('' if not show_tag else '<span class="nb-tag">' + site_text(tag) + '</span>') +
+        '</button>'
+    )
+
+
+def static_game_html(pz, graph, evidence=None):
+    """Server-rendered first board: start/goal words, real GenRank links and the 8 choice tiles.
+
+    app.js picks up from the same state (same deterministic choice rule), so the page is
+    readable and playable-looking before the script loads and for crawlers."""
+    evidence = evidence or {"e": {}}
+    board = static_board_for(pz, graph, evidence)
+    tiles = "".join(
+        static_neighbor_tile(c["node"], c["tag_idx"], board["show_tags"], c["target"], graph)
+        for c in board["choices"])
     return (
         '<section id="game" class="game play-board" aria-live="polite">\n'
         '<div class="game-static">\n'
-        + game_top_html(pz) +
-        '\n<div class="game-loading"><span class="spinner" aria-hidden="true"></span>'
-        '<p>퍼즐 데이터를 불러오는 중입니다…</p>'
-        '<noscript><p>이 퍼즐은 자바스크립트로 동작합니다. 브라우저에서 자바스크립트를 허용해 주세요.</p></noscript>'
-        '</div>\n</div>\n</section>'
+        + game_top_html(pz) + src_strip_html(pz, graph, evidence) + '\n'
+        + static_pathbar_html(pz) +
+        '<div class="board">'
+        '<div class="board-controls">'
+        '<button type="button" class="link-btn" data-action="undo" disabled aria-label="한 칸 되돌리기">← 뒤로</button>'
+        '<button type="button" class="link-btn" data-action="restart">다시 시작</button>'
+        '<button type="button" class="link-btn" data-action="hint">힌트</button>'
+        '<button type="button" class="link-btn link-giveup" data-action="giveup">포기하고 정답 보기</button>'
+        '</div>'
+        '<div class="neighbors" id="neighbors" data-tags="' + ('shown' if board['show_tags'] else 'hidden') + '">'
+        + tiles + '</div>'
+        '</div>'
+        '<noscript><p class="noscript-note">이 퍼즐은 자바스크립트로 동작합니다. 브라우저에서 자바스크립트를 허용해 주세요.</p></noscript>'
+        '</div>\n</section>'
     )
 
 
 def puzzle_card(pz, cats, base, today_id=None):
-    cls = "puzzle-card" + (" is-today" if pz["id"] == today_id else "")
+    cls = "puzzle-card" + (" is-today" if pz["id"] == today_id else "")  # is-today = home's first puzzle
     return (
         '<a class="' + cls + '" data-pid="' + pz["id"] + '" href="' + base + 'puzzles/' + pz["id"] + '/">'
         '<span class="pc-top"><span>퍼즐 ' + pz["id"] + '</span><span class="pc-steps">최단 ' + str(pz["steps"]) + '칸</span></span>'
@@ -469,10 +718,12 @@ def tutorial_open_button_html():
             'aria-haspopup="dialog" aria-controls="tutorial">놀이 방법</button>\n')
 
 
-def build_home(graph, puzzles, facts, meta):
+def build_home(graph, puzzles, facts, meta, evidence):
     cats = graph["cats"]
     plist = puzzles["puzzles"]
-    today = dict(today_puzzle(puzzles))
+    # 홈 첫 화면은 대표 퍼즐 p01(하나은행 → DB손해보험)로 고정한다.
+    # 정적 HTML과 app.js가 같은 퍼즐로 시작하며, 측정 주가 바뀌면 18개 퍼즐이 다시 만들어진다.
+    today = dict(plist[0])
     today["_today"] = True
 
     hero = (
@@ -483,7 +734,11 @@ def build_home(graph, puzzles, facts, meta):
         '<span class="eyebrow-date" id="today-date">' + BUILD_DATE_KO + '</span></p>\n'
         + tutorial_open_button_html() +
         '</div>\n'
-        + static_game_html(today, cats) + '\n'
+        '<p class="intro-line" id="intro-line">' + site_text(today["start_name"]) + '에서 ' + site_text(today["end_name"])
+        + '까지, AI 6곳의 답변에 함께 나온 이름만 눌러 최단 ' + str(today["steps"]) + '칸 안에 도착해 보세요.</p>\n'
+        '<p class="intro-note" id="intro-note">매주 월요일 새 측정 주 데이터로 퍼즐 ' + str(len(plist))
+        + '개가 새로 만들어집니다. 푼 퍼즐과 연속 일수는 이 브라우저에만 저장됩니다.</p>\n'
+        + static_game_html(today, graph, evidence) + '\n'
     )
 
     facts_prev = (
@@ -524,7 +779,7 @@ def build_home(graph, puzzles, facts, meta):
                 body=body, jsonld=jsonld)
 
 
-def build_puzzle_page(graph, puzzles, facts, meta, pz, idx):
+def build_puzzle_page(graph, puzzles, facts, meta, pz, idx, evidence):
     cats = graph["cats"]
     base = "../../"
     plist = puzzles["puzzles"]
@@ -541,7 +796,7 @@ def build_puzzle_page(graph, puzzles, facts, meta, pz, idx):
         '<span class="eyebrow-date" id="today-date"></span></p>\n'
         + tutorial_open_button_html() +
         '</div>\n'
-        + static_game_html(pz, cats) + '\n'
+        + static_game_html(pz, graph, evidence) + '\n'
         '<section class="section prose">\n'
         '<h2>이 퍼즐에 쓰인 데이터</h2>\n'
         '<ul>'
@@ -585,7 +840,7 @@ def build_puzzles_index(graph, puzzles, facts, meta):
     cats = graph["cats"]
     base = "../"
     plist = puzzles["puzzles"]
-    today = today_puzzle(puzzles)
+    today = plist[0]
     cards = "".join(puzzle_card(p, cats, base, today_id=today["id"]) for p in plist)
     body = (
         '<main class="wrap main">\n'
@@ -689,13 +944,14 @@ def build_about_page(graph, puzzles, facts, meta):
         '<tr><td>필터한 노이즈 이름</td><td>' + str(c["noise_names_filtered"]) + '개</td></tr>'
         '</tbody></table>\n'
         '<h2>사용한 GenRank API v2 경로</h2>\n'
+        '<p><code>scripts/fetch_genrank.py</code>가 <code>https://www.genrank.com/api/v2</code>를 <code>Authorization: Bearer &lt;GENRANK_API_KEY&gt;</code> 헤더로 직접 호출합니다. 키는 환경변수 <code>GENRANK_API_KEY</code>에서만 읽고 저장소와 화면에는 넣지 않습니다.</p>\n'
         '<table><thead><tr><th>경로</th><th>쓰는 곳</th><th>이번 스냅샷</th></tr></thead><tbody>' + api_html + '</tbody></table>\n'
         '<p>주간 갱신 1회에 약 215 쿼터(분야 질문 목록 45 + 질문 123문항 + 분야 순위 45 + runs/categories 2)를 씁니다. '
         '이번 첫 스냅샷은 앞선 스파이크에서 받아 둔 16개 분야 36문항을 재사용해 추가 쿼터 146으로 마쳤습니다. '
         'API 키는 GitHub Actions 시크릿에만 두고 저장소와 화면에는 넣지 않습니다.</p>\n'
         '<h2>갱신과 한계</h2>\n'
         '<ul>'
-        '<li>매주 월요일 GitHub Actions가 새 측정 주를 확인하고 같은 스크립트로 그래프, 퍼즐, 사실을 다시 만듭니다.</li>'
+        '<li>매주 월요일 GitHub Actions(<code>.github/workflows/refresh.yml</code>)가 <code>scripts/fetch_genrank.py refresh</code>를 실행해 새 측정 주를 받고 같은 스크립트로 그래프, 퍼즐, 사실, 정적 페이지를 다시 만듭니다.</li>'
         '<li>' + str(c["questions"]) + '개 질문은 이번 주 전체 2,938개 질문의 일부(약 4%)입니다. 표본이 바뀌면 최단 경로와 퍼즐도 달라질 수 있습니다.</li>'
         '<li>AI가 더 자주, 함께 부른 이름은 품질, 판매, 추천 순위가 아닙니다.</li>'
         '<li>분야를 넘는 연결은 ' + str(c["categories"]) + '개 분야 중 4단계 안에 이어지는 ' + str(facts["facts"][2]["headline"])
@@ -709,14 +965,14 @@ def build_about_page(graph, puzzles, facts, meta):
         '인덱스 전체가 아니라 이 화면에 보여 주는 ' + str(c["categories"]) + '개 분야 ' + str(c["questions"]) + '개 질문의 결과만 사용합니다. '
         'GenRank.com은 이 퍼즐의 내용을 보증하지 않습니다.</p>\n'
         '<h2>만든 방법</h2>\n'
-        '<p>유정님이 Pickle(AI 비서)과 함께 만들었습니다. 데이터 수집, 그래프 계산, 퍼즐과 사실 생성, 정적 페이지 생성은 저장소의 '
-        'Python 스크립트(<code>scripts/fetch_data.py</code>, <code>scripts/build_graph.py</code>, <code>scripts/build_site.py</code>)가 맡고, '
+        '<p>유정님이 Pickle(AI 비서)과 함께 만들었습니다. 데이터 수집(<code>scripts/fetch_genrank.py</code>가 GenRank.com API v2를 직접 호출), 그래프 계산(<code>scripts/build_graph.py</code>), '
+        '퍼즐과 사실 생성, 정적 페이지 생성(<code>scripts/build_site.py</code>)은 저장소의 Python 스크립트가 맡고, '
         '화면의 게임은 <code>site/assets/app.js</code>가 <code>docs/data/*.json</code>을 읽어 동작합니다. '
         '글꼴은 Pretendard(오픈소스)이고, 코드는 <a href="' + GITHUB_URL + '" rel="noopener">GitHub 저장소</a>에 있습니다.</p>\n'
         '<h2>화면이 막혔을 때</h2>\n'
-        '<p>퍼즐 데이터를 불러오지 못하면 화면에 다시 시도 버튼이 나옵니다. 주소의 퍼즐 번호가 바뀌었으면 오늘의 퍼즐 안내가 나오고, '
+        '<p>퍼즐 데이터를 불러오지 못하면 화면에 이유와 다시 시도 버튼이 나옵니다. 응답이 7초 넘게 느리면 느리다는 안내와 다시 시도 버튼이 함께 뜨고, 15초 안에 오지 않으면 오류 화면으로 바뀝니다. 주소의 퍼즐 번호가 바뀌었으면 오늘의 퍼즐 안내가 나오고, '
         '이어 갈 이웃이 없으면 한 칸 되돌리기를 안내합니다. 이동 횟수를 다 쓰면 게임 오버 카드에서 다시 도전하거나 최단 경로를 볼 수 있습니다. '
-        '이번 주 퍼즐이 비어 있으면 목록 대신 안내 문구를 보여 줍니다.</p>\n'
+        '퍼즐 데이터와 이번 주 퍼즐이 비어 있으면 목록 대신 안내 문구와 다시 불러오기 버튼을 보여 줍니다.</p>\n'
         '</section>\n'
         '</main>\n'
     )
@@ -899,10 +1155,10 @@ def main():
     write("favicon.svg", FAVICON)
 
     # pages
-    write("index.html", build_home(graph, puzzles, facts, meta))
+    write("index.html", build_home(graph, puzzles, facts, meta, evidence))
     write("puzzles/index.html", build_puzzles_index(graph, puzzles, facts, meta))
     for i, pz in enumerate(puzzles["puzzles"]):
-        write("puzzles/" + pz["id"] + "/index.html", build_puzzle_page(graph, puzzles, facts, meta, pz, i))
+        write("puzzles/" + pz["id"] + "/index.html", build_puzzle_page(graph, puzzles, facts, meta, pz, i, evidence))
     write("facts/index.html", build_facts_page(graph, puzzles, facts, meta))
     write("about/index.html", build_about_page(graph, puzzles, facts, meta))
     write("404.html", build_404())
