@@ -12,6 +12,7 @@
   var PAGE_PUZZLE = document.body.getAttribute('data-puzzle') || '';
 
   var STORE_KEY = 'acp.v1.records';
+  var DAYS_KEY = 'acp.v1.days';
   var TUT_KEY = 'acp.v6.tutorial';
   var DAY_MS = 86400000;
   var DAY0 = Math.floor(Date.UTC(2026, 11, 22) / DAY_MS); // 2026-12-22 KST
@@ -39,6 +40,11 @@
   function todayLabel() {
     try {
       return new Intl.DateTimeFormat('ko-KR', { dateStyle: 'full', timeZone: 'Asia/Seoul' }).format(new Date());
+    } catch (e) { return ''; }
+  }
+  function shortTodayLabel() {
+    try {
+      return new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', weekday: 'long', timeZone: 'Asia/Seoul' }).format(new Date());
     } catch (e) { return ''; }
   }
 
@@ -254,6 +260,21 @@
   function loadRecords() {
     try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{}') || {}; } catch (e) { return {}; }
   }
+  function loadDays() {
+    try {
+      var arr = JSON.parse(localStorage.getItem(DAYS_KEY) || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+  function markAttemptDay() {
+    try {
+      var days = loadDays(), k = dateKeyKST();
+      if (days.indexOf(k) === -1) {
+        days.push(k);
+        localStorage.setItem(DAYS_KEY, JSON.stringify(days));
+      }
+    } catch (e) { /* storage may be unavailable */ }
+  }
   function saveWin(P, steps) {
     try {
       var rec = loadRecords();
@@ -262,34 +283,40 @@
       rec[key][P.id] = { steps: steps, optimal: P.steps, free: !!P.free };
       localStorage.setItem(STORE_KEY, JSON.stringify(rec));
     } catch (e) { /* storage may be unavailable */ }
+    markAttemptDay();
   }
   function computeStreak(rec) {
     var day = dayNumberKST();
+    var tried = loadDays();
     var st = 0;
     for (var i = 0; i < 400; i++) {
       var d = new Date((day - i) * DAY_MS);
       var k = d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
-      if (rec[k] && Object.keys(rec[k]).length) st++;
+      var has = (rec[k] && Object.keys(rec[k]).length > 0) || tried.indexOf(k) !== -1;
+      if (has) st++;
       else break;
     }
     return st;
   }
   function updateHeroStats() {
-    var el = $('#hero-stats');
+    var el = document.getElementById('daily-stats');
     var rec = loadRecords();
     var days = Object.keys(rec);
+    var tried = loadDays();
     $$('.puzzle-card').forEach(function (a) {
       var pid = a.getAttribute('data-pid');
       var done = days.some(function (k) { return rec[k] && rec[k][pid]; });
       a.classList.toggle('is-done', !!done);
     });
-    if (!el) return;
-    if (!days.length) { el.hidden = true; return; }
     var total = 0;
     days.forEach(function (k) { total += Object.keys(rec[k]).length; });
     var st = computeStreak(rec);
-    el.hidden = false;
-    el.innerHTML = (st > 0 ? '연속 <strong>' + st + '일</strong> / ' : '') + '완료한 퍼즐 <strong>' + total + '개</strong>';
+    if (el) {
+      el.setAttribute('data-solved', String(total));
+      el.setAttribute('data-streak', String(st));
+      if (!total && !st) el.textContent = '아직 푼 퍼즐이 없습니다';
+      else el.innerHTML = '푼 퍼즐 <strong>' + total + '개</strong>' + (st > 0 ? ' / 연속 도전 <strong>' + st + '일</strong>' : '');
+    }
   }
 
   // ---------- home puzzle: the representative p01 (same puzzle as the static HTML) ----------
@@ -298,11 +325,35 @@
     return list.length ? list[0] : null;
   }
 
+  // ---------- v8: date-seeded daily puzzle + one-line bar (localStorage records) ----------
+  function dailyPuzzle(puzzles) {
+    var list = (puzzles && puzzles.puzzles) || [];
+    if (!list.length) return null;
+    var idx = ((dayNumberKST() - DAY0) % list.length + list.length) % list.length;
+    return list[idx];
+  }
+  function updateDailyBar(puzzles) {
+    var link = document.getElementById('daily-link');
+    var dateEl = document.getElementById('daily-date');
+    var p = dailyPuzzle(puzzles);
+    if (dateEl) dateEl.textContent = shortTodayLabel();
+    if (p && link) {
+      var rec = loadRecords(), key = dateKeyKST();
+      var solved = !!(rec[key] && rec[key][p.id]);
+      link.setAttribute('href', BASE + 'puzzles/' + p.id + '/');
+      link.setAttribute('data-pid', p.id);
+      link.setAttribute('data-solved', solved ? '1' : '0');
+      var head = '퍼즐 ' + p.id + ' ' + p.start_name + ' → ' + p.end_name + ' (최단 ' + p.steps + '칸)';
+      link.textContent = solved ? '오늘 퍼즐 완료: ' + head + ' 다시 보기 →' : head + ' 풀기 →';
+    }
+    updateHeroStats();
+  }
+
   // ---------- hero update (topline label only; start→goal lives in the game bar) ----------
   function setHero(mode, P) {
     var eb = $('#hero-eyebrow-label'), dt = $('#today-date');
     if (mode === 'daily' && P) {
-      if (eb) eb.textContent = '오늘의 퍼즐';
+      if (eb) eb.textContent = '대표 퍼즐';
       if (dt) dt.textContent = todayLabel();
     } else if (mode === 'puzzle' && P) {
       if (eb) eb.textContent = '퍼즐 ' + P.id;
@@ -840,6 +891,33 @@
       (same ? '<p class="pc-note">내가 찾은 경로가 AI 최단 경로와 같습니다.</p>' : '') +
       '</div>';
   }
+  // v8: step-by-step comparison — each hop of my path next to the optimal hop, with brand links
+  function stepCompareHTML(myPath, optPath) {
+    var n = Math.max(myPath.length - 1, optPath.length - 1);
+    var rows = [];
+    function nodeLink(i) {
+      if (i == null) return '<span class="ns-none">없음</span>';
+      var nd = M.nodes[i];
+      return '<a class="ns-word" href="' + esc(eUrl(nd)) + '" target="_blank" rel="noopener" title="GenRank.com 브랜드 페이지">' + esc(nd.name) + '</a>';
+    }
+    function stepCells(p, k) {
+      var a = p[k], b = p[k + 1];
+      if (a == null || b == null) return '<span class="ns-none">경로 없음</span>';
+      return nodeLink(a) + '<span class="ns-arrow" aria-hidden="true">→</span>' + nodeLink(b);
+    }
+    for (var k = 0; k < n; k++) {
+      var ma = myPath[k], mb = myPath[k + 1], oa = optPath[k], ob = optPath[k + 1];
+      var same = (ma === oa && mb === ob);
+      rows.push('<li class="na-step' + (same ? ' is-same' : ' is-diff') + '" data-step="' + (k + 1) + '">' +
+        '<span class="step-no">' + (k + 1) + '칸</span>' +
+        '<div class="ns-cols">' +
+        '<div class="ns-col ns-mine"><span class="ns-k">내 경로</span>' + stepCells(myPath, k) + '</div>' +
+        '<div class="ns-col ns-opt"><span class="ns-k">AI 최단</span>' + stepCells(optPath, k) + '</div>' +
+        '<span class="ns-flag">' + (same ? '같음' : '다름') + '</span>' +
+        '</div></li>');
+    }
+    return '<ol class="na-steps" aria-label="단계별 경로 비교">' + rows.join('') + '</ol>';
+  }
   function nextActionsHTML(P, myPath, optPath) {
     var opt = optPath || P.path || myPath;
     var nodeOrder = [], seenN = {};
@@ -860,14 +938,20 @@
     }).join('');
     var lastNode = myPath[myPath.length - 1];
     var stateLabel = (lastNode === P.end) ? '도착' : '도착 못 함';
+    var factsHref = (PAGE === 'home') ? '#connections' : (BASE + 'index.html#connections');
     return '<section class="next-actions" id="next-actions" aria-labelledby="next-actions-title">' +
       '<div class="na-head"><h3 class="na-title" id="next-actions-title">다음 할 일</h3>' +
-      '<button type="button" class="btn btn-sm na-share-btn" data-action="copy-result">결과 공유하기 (텍스트 복사)</button></div>' +
+      '<button type="button" class="btn btn-sm na-share-btn" data-action="copy-result">' + (P.free ? '결과 복사 (공유)' : '오늘의 퍼즐 결과 복사') + '</button></div>' +
       '<div class="na-block"><p class="na-k">경유한 브랜드, GenRank.com에서 비교하기</p>' +
       '<ul class="na-brands">' + brandItems + '</ul></div>' +
       '<div class="na-block"><p class="na-k">내가 찾은 경로 vs AI 최단 경로</p>' + pathCompareHTML(P, myPath, opt, stateLabel) +
+      '<p class="na-sub">단계별 비교 (단어를 누르면 GenRank.com 브랜드 페이지)</p>' + stepCompareHTML(myPath, opt) +
       (qItems ? '<p class="na-sub">경로의 각 질문 원문 열기</p><ul class="na-questions">' + qItems + '</ul>' : '') +
       '</div>' +
+      '<div class="na-block na-actions-block"><div class="na-actions">' +
+      '<button type="button" class="btn btn-primary btn-sm" id="na-next-btn" data-action="next">' + (P.free ? '오늘의 퍼즐 풀기' : '다음 퍼즐 바로 풀기') + '</button>' +
+      '<a class="btn btn-sm btn-quiet" id="na-facts-link" href="' + esc(factsHref) + '" data-action="scroll-facts">사실 근거 보러 가기</a>' +
+      '</div></div>' +
       '</section>';
   }
 
@@ -897,7 +981,7 @@
       badge +
       '</div>' +
       '<div class="result-share">' +
-      '<button type="button" class="btn btn-primary btn-sm" data-action="copy-result">결과 공유 (텍스트 복사)</button>' +
+      '<button type="button" class="btn btn-primary btn-sm" data-action="copy-result">결과 복사 (공유)</button>' +
       '<button type="button" class="btn btn-sm" data-action="copy-link">링크 복사</button>' +
       '</div></div>';
 
@@ -955,11 +1039,13 @@
     var cur = S.path[S.path.length - 1];
     if (M.adj[cur].indexOf(n) === -1) return; // only real neighbors of the current node
     if (remainingMoves() <= 0) return;
+    markAttemptDay();
     S.path.push(n);
     if (n === S.P.end) {
       S.status = 'won';
       saveWin(S.P, S.path.length - 1);
       loadEvidenceAndRender();
+      updateDailyBar(CORE ? CORE.puzzles : null);
       return;
     }
     if (remainingMoves() <= 0) {
@@ -1393,6 +1479,14 @@
     if (act === 'open-tutorial') { openTutorial(false); return; }
     if (act === 'retry') { initGame(); return; }
     if (act === 'retry-evidence') { ensureEvidence().then(function () { renderGame(); }, function () { renderGame(); }); return; }
+    if (act === 'scroll-facts') {
+      var conn = document.getElementById('connections');
+      if (conn) {
+        e.preventDefault();
+        try { conn.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (err) { conn.scrollIntoView(); }
+      }
+      return;
+    }
     if (!S) return;
     if (act === 'pick') {
       var n = parseInt(t.getAttribute('data-node'), 10);
@@ -1499,9 +1593,11 @@
 
   function markTodayCard(puzzles) {
     var d = firstPuzzle(puzzles);
-    if (!d) return;
+    var dp = dailyPuzzle(puzzles);
     $$('.puzzle-card').forEach(function (a) {
-      a.classList.toggle('is-today', a.getAttribute('data-pid') === d.id);
+      var pid = a.getAttribute('data-pid');
+      a.classList.toggle('is-today', !!d && pid === d.id);
+      a.classList.toggle('is-daily', !!dp && pid === dp.id);
     });
   }
 
@@ -1511,7 +1607,10 @@
     var hasGame = !!$('#game');
     if (!hasGame) return;
     initTutorial();
-    loadCore().then(function (core) { markTodayCard(core.puzzles); }, function () {});
+    loadCore().then(function (core) {
+      markTodayCard(core.puzzles);
+      updateDailyBar(core.puzzles);
+    }, function () {});
     initGame();
   }
 

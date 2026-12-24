@@ -30,6 +30,7 @@ Checks:
   - screenshots: desktop_play_start.png, desktop_play_hop.png, desktop_quote_expanded.png, mobile_play_start.png,
     mobile_play_hop.png, mobile_quote_expanded.png, mobile_tutorial.png, desktop_tutorial.png (+ extras)
 """
+import datetime
 import json
 import os
 import re
@@ -47,6 +48,42 @@ GENRANK = "https://www.genrank.com/ko-kr"
 WEEK_TEXT = "2026-52주 (2026-12-20)"
 TUT_KEY = "acp.v6.tutorial"
 MAX_CHOICES = 8
+
+# Patterns that would indicate a leaked API key in public files or live pages.
+API_KEY_PATTERNS = [
+    re.compile(r"Bearer\s+(?!<|&lt;)[A-Za-z0-9._\-]{16,}"),
+    re.compile(r"GENRANK_API_KEY\s*[=:]\s*['\"]?[A-Za-z0-9._\-]{8,}"),
+    re.compile(r"(?i)api[_-]?key['\"]?\s*[:=]\s*['\"][A-Za-z0-9._\-]{16,}['\"]"),
+    re.compile(r"\b(?:grk|genrank|sk_live|pk_live)_[A-Za-z0-9]{16,}\b"),
+    re.compile(r"x-api-key['\"]?\s*[:=]\s*['\"][A-Za-z0-9._\-]{12,}", re.I),
+]
+
+
+def _connections_static_ok(html):
+    """Static HTML: 6 conn cards, each with a 3+ node path (출발/경유/도착), an AI snippet with mark, and links."""
+    cards = re.findall(r'<article class="conn-card"[^>]*>(.*?)</article>', html, flags=re.S)
+    if len(cards) != 6:
+        return False
+    for c in cards:
+        if not ('class="conn-path"' in c and c.count('class="conn-node ') >= 3 and c.count('class="conn-arrow"') >= 2):
+            return False
+        if not ('>출발<' in c and '>경유<' in c and '>도착<' in c):
+            return False
+        if not ('<blockquote class="conn-quote">' in c and '<mark class="rel-mark">' in c):
+            return False
+        if not ('/ko-kr/e/' in c and '/ko-kr/q/' in c):
+            return False
+        if '2026-52주 (2026-12-20)' not in c:
+            return False
+    return True
+
+
+def api_key_hits(text):
+    hits = []
+    for pat in API_KEY_PATTERNS:
+        for m in pat.finditer(text):
+            hits.append(m.group(0)[:40])
+    return hits
 
 CAT_SHORT = {
     "학습 및 스킬 개발": "학습", "한국 영화": "영화", "모바일 게임": "모바일 게임", "PC 게임": "PC 게임",
@@ -396,7 +433,11 @@ def main():
     p01 = puzzles["puzzles"][0]
     path_names = p01["path_names"]
     dist01 = bfs(adj_lists, p01["end"])
+    # v8: date-seeded daily puzzle (KST date, same formula as app.js dailyPuzzle)
+    kst_today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date()
+    daily_today = puzzles["puzzles"][(kst_today - datetime.date(2026, 12, 22)).days % len(puzzles["puzzles"])]
     print("puzzle:", p01["id"], " -> ".join(path_names), "steps", p01["steps"], "max", p01["steps"] + 2)
+    print("daily puzzle (KST", kst_today.isoformat(), "):", daily_today["id"], daily_today["start_name"], "->", daily_today["end_name"])
 
     failures = []
 
@@ -412,6 +453,9 @@ def main():
         "card_checks": {}, "badge_checks": {}, "genrank_link_checks": {},
         "static_html": {}, "middle_dot_pages": [], "middle_dot_raw_files": [],
         "upjong_pages": [], "upjong_raw_files": [],
+        "daily": {}, "connections": {}, "connections_data_check": {}, "api_key_exposure": [],
+        "daily_today": {"date": kst_today.isoformat(), "id": daily_today["id"],
+                        "start": daily_today["start_name"], "end": daily_today["end_name"], "steps": daily_today["steps"]},
     }
     report["choice_simulation"] = simulate_all(puzzles, graph, evidence, select, adj_lists, nodes)
     cs = report["choice_simulation"]
@@ -489,6 +533,23 @@ def main():
         page.click('#neighbors .neighbor[data-node="%d"]:not([disabled])' % node)
         time.sleep(0.22)
 
+    def solve_current(page, pz):
+        """Follow the first nearest-distance tile on each turn until the result screen shows."""
+        dist = bfs(adj_lists, pz["end"])
+        cur, path, guard = pz["start"], [pz["start"]], 0
+        while cur != pz["end"] and guard < 12:
+            guard += 1
+            ch = choices(page)
+            dec = [c for c in ch if dist[c["node"]] == dist[cur] - 1]
+            if not dec:
+                return False
+            nxt = dec[0]["node"]
+            click_node(page, nxt)
+            path.append(nxt)
+            cur = nxt
+        page.wait_for_selector("#result-title", timeout=20000)
+        return cur == pz["end"]
+
     def bar_info(page):
         return page.evaluate("""() => {
             const q = s => document.querySelector(s);
@@ -522,15 +583,83 @@ def main():
             const n = document.querySelector('#next-actions');
             if (!n) return null;
             const r = n.getBoundingClientRect();
+            const head = document.querySelector('.result-head');
+            const gr = 'https://www.genrank.com/ko-kr/';
             return {
                 visible: r.height > 0,
+                top: Math.round(r.top), height: Math.round(r.height),
+                resultHeadBottom: head ? Math.round(head.getBoundingClientRect().bottom) : null,
                 title: (n.querySelector('.na-title') || {}).textContent || '',
                 brands: [...n.querySelectorAll('.na-brand')].map(a => ({ text: a.textContent.trim(), href: a.href })),
                 cats: [...n.querySelectorAll('.na-cat')].map(a => ({ text: a.textContent.trim(), href: a.href })),
                 questions: [...n.querySelectorAll('.na-q')].map(a => ({ text: a.textContent.trim(), href: a.href })),
                 rows: [...n.querySelectorAll('.pc-row')].map(r => r.innerText.replace(/\\n/g, ' / ')),
+                stepRows: [...n.querySelectorAll('.na-step')].map(s => ({
+                    no: (s.querySelector('.step-no') || {}).textContent || '',
+                    diff: s.classList.contains('is-diff'),
+                    flag: (s.querySelector('.ns-flag') || {}).textContent || '',
+                    text: s.innerText.replace(/\\n/g, ' | '),
+                    links: [...s.querySelectorAll('a.ns-word')].map(a => a.href),
+                    cols: [...s.querySelectorAll('.ns-col')].map(c => ({ k: (c.querySelector('.ns-k') || {}).textContent || '', words: [...c.querySelectorAll('.ns-word')].map(w => w.textContent) }))
+                })),
+                nextBtn: n.querySelector('#na-next-btn') ? { text: n.querySelector('#na-next-btn').textContent.trim(), action: n.querySelector('#na-next-btn').getAttribute('data-action') } : null,
+                factsLink: n.querySelector('#na-facts-link') ? { text: n.querySelector('#na-facts-link').textContent.trim(), action: n.querySelector('#na-facts-link').getAttribute('data-action'), href: n.querySelector('#na-facts-link').getAttribute('href') } : null,
+                shareBtnText: (n.querySelector('[data-action="copy-result"]') || {}).textContent || '',
                 copyBtn: !!n.querySelector('[data-action="copy-result"]'),
-                wellFormed: [...n.querySelectorAll('a')].every(a => a.href.startsWith('https://www.genrank.com/ko-kr/')),
+                genrankLinkCount: [...n.querySelectorAll('a')].filter(a => a.href.startsWith(gr)).length,
+                nonGenrankLinks: [...n.querySelectorAll('a')].filter(a => !a.href.startsWith(gr)).map(a => ({ text: a.textContent.trim(), href: a.getAttribute('href') })),
+                stepLinksAllGenrank: [...n.querySelectorAll('.na-step a.ns-word')].every(a => a.href.startsWith(gr) && /\\/ko-kr\\/e\\//.test(a.href)),
+                wellFormed: [...n.querySelectorAll('a')].filter(a => a.href.startsWith(gr)).every(a => /\\/ko-kr\\/(e|c|q)\\//.test(a.href)),
+                overflowW: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+            };
+        }""")
+
+    def daily_info(page):
+        return page.evaluate("""() => {
+            const bar = document.querySelector('#daily-bar');
+            const link = document.querySelector('#daily-link');
+            const st = document.querySelector('#daily-stats');
+            if (!bar) return null;
+            const r = bar.getBoundingClientRect();
+            return {
+                visible: r.height > 0 && r.width > 0,
+                text: bar.innerText.replace(/\\s+/g, ' '),
+                date: (document.querySelector('#daily-date') || {}).textContent || '',
+                href: link ? link.getAttribute('href') : '',
+                pid: link ? link.getAttribute('data-pid') : '',
+                solved: link ? link.getAttribute('data-solved') : '',
+                linkText: link ? link.textContent.trim() : '',
+                stats: st ? st.innerText.replace(/\\s+/g, ' ') : '',
+                statsSolved: st ? st.getAttribute('data-solved') : null,
+                statsStreak: st ? st.getAttribute('data-streak') : null,
+                overflowW: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+            };
+        }""")
+
+    def connections_info(page):
+        return page.evaluate("""() => {
+            const c = document.querySelector('#connections');
+            if (!c) return null;
+            const r = c.getBoundingClientRect();
+            const cards = [...c.querySelectorAll('.conn-card')].map(card => ({
+                fact: card.getAttribute('data-fact'),
+                nodes: card.querySelectorAll('.conn-path .conn-node').length,
+                positions: [...card.querySelectorAll('.cn-pos')].map(x => x.textContent),
+                arrows: card.querySelectorAll('.conn-arrow').length,
+                snippets: card.querySelectorAll('.conn-quote').length,
+                marks: card.querySelectorAll('blockquote.conn-quote .rel-mark').length,
+                sources: card.querySelectorAll('.conn-src').length,
+                brandLinks: card.querySelectorAll('a[href*="/ko-kr/e/"]').length,
+                questionLinks: card.querySelectorAll('a[href*="/ko-kr/q/"]').length,
+                catLinks: card.querySelectorAll('a[href*="/ko-kr/c/"]').length,
+                week: card.innerText.includes('2026-52주 (2026-12-20)'),
+                visible: card.getBoundingClientRect().height > 0
+            }));
+            return {
+                exists: true, visible: r.height > 0 && r.width > 0, top: Math.round(r.top), height: Math.round(r.height),
+                heading: (c.querySelector('#connections-title') || {}).textContent || '',
+                count: cards.length, cards,
+                totalMarks: cards.reduce((s, x) => s + x.marks, 0),
                 overflowW: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
             };
         }""")
@@ -832,6 +961,29 @@ def main():
         g["tutorial_hidden"] = page.locator("#tutorial").is_hidden()
         g["start_bar"] = bar_info(page)
         g["src_strip"] = src_strip_info(page)
+        # v8: one-line daily bar (date-seeded puzzle + localStorage stats) and the 6 connections section
+        report["daily"]["desktop_start"] = daily_info(page)
+        d0 = report["daily"]["desktop_start"]
+        check(d0 is not None and d0["visible"] and d0["pid"] == daily_today["id"]
+              and d0["href"].endswith("puzzles/%s/" % daily_today["id"])
+              and "오늘의 퍼즐" in d0["text"] and daily_today["start_name"] in d0["linkText"]
+              and ("최단 %d칸" % daily_today["steps"]) in d0["linkText"],
+              "daily bar: today's date-seeded puzzle link matches KST date (%s)" % daily_today["id"], d0)
+        check(d0 is not None and d0["stats"] == "아직 푼 퍼즐이 없습니다" and d0["statsSolved"] == "0" and d0["statsStreak"] == "0",
+              "daily bar: fresh browser shows no solved puzzles yet", d0["stats"] if d0 else None)
+        check(g["start_bar"]["title"] and "하나은행" in g["start_bar"]["title"] and "DB손해보험" in g["start_bar"]["title"],
+              "home main board stays the representative p01")
+        report["connections"]["home_desktop"] = connections_info(page)
+        c0 = report["connections"]["home_desktop"]
+        check(c0 is not None and c0["visible"] and c0["count"] == 6 and c0["heading"] == "데이터에서 찾은 최단 연결 6가지",
+              "home has '데이터에서 찾은 최단 연결 6가지' section with 6 cards in the live UI",
+              c0["heading"] if c0 else None)
+        check(c0 is not None and all(c["visible"] and c["nodes"] >= 3 and c["arrows"] >= 2
+              and "출발" in c["positions"] and "경유" in c["positions"] and "도착" in c["positions"]
+              and c["snippets"] >= 1 and c["marks"] >= 1 and c["brandLinks"] >= 3 and c["questionLinks"] >= 1 and c["week"]
+              for c in c0["cards"]),
+              "each connection card: 출발→경유→도착 path, visible AI snippet with highlight, GenRank links + week",
+              [{"f": c["fact"], "nodes": c["nodes"], "marks": c["marks"], "q": c["questionLinks"]} for c in c0["cards"]] if c0 else None)
         check(g["src_strip"] is not None and g["src_strip"]["visible"] and g["src_strip"]["e"] == 2 and g["src_strip"]["c"] == 2 and g["src_strip"]["q"] == 2 and g["src_strip"]["week"],
               "first screen src-strip: GenRank brand/category/question direct links + 측정 주", g["src_strip"])
         check(any('하나은행' in x["text"] for x in g["src_strip"]["links"])
@@ -1085,7 +1237,29 @@ def main():
               "next actions: 내가 찾은 경로 vs AI 최단 경로 comparison", na["rows"])
         check(len(na["questions"]) >= 3 and all(q["href"].startswith(GENRANK + "/q/") for q in na["questions"]),
               "next actions: path question original page links", [q["text"] for q in na["questions"]] if na else None)
-        check(na["copyBtn"] and na["wellFormed"], "next actions: share button + all links point to GenRank.com", na["copyBtn"] if na else None)
+        check(na["copyBtn"] and na["wellFormed"], "next actions: share button + all GenRank links well-formed", na["copyBtn"] if na else None)
+        # v8: step-by-step comparison + next puzzle + result copy + facts scroll
+        check(na["shareBtnText"].strip() == "오늘의 퍼즐 결과 복사", "next actions: 오늘의 퍼즐 결과 복사 button", na["shareBtnText"])
+        check(na["nextBtn"] is not None and na["nextBtn"]["text"] == "다음 퍼즐 바로 풀기" and na["nextBtn"]["action"] == "next",
+              "next actions: 다음 퍼즐 바로 풀기 button", na["nextBtn"])
+        check(na["factsLink"] is not None and na["factsLink"]["text"] == "사실 근거 보러 가기" and na["factsLink"]["action"] == "scroll-facts"
+              and na["factsLink"]["href"].endswith("#connections"),
+              "next actions: 사실 근거 보러 가기 scroll link", na["factsLink"])
+        check(len(na["stepRows"]) == p01["steps"] and all(r["no"] == "%d칸" % (i + 1) for i, r in enumerate(na["stepRows"])),
+              "next actions: step-by-step compare has one row per hop", [r["no"] for r in na["stepRows"]])
+        check(all(len(r["cols"]) == 2 and r["cols"][0]["k"] == "내 경로" and r["cols"][1]["k"] == "AI 최단"
+                  and len(r["cols"][0]["words"]) == 2 and len(r["cols"][1]["words"]) == 2
+                  and len(r["links"]) == 4 for r in na["stepRows"]),
+              "each step row shows my hop vs AI optimal hop with 2+2 brand links", [r["text"] for r in na["stepRows"]][:2])
+        check(na["stepLinksAllGenrank"] and na["genrankLinkCount"] >= 8,
+              "every brand word in the step compare links to its GenRank /ko-kr/e/ page", na["genrankLinkCount"])
+        check(all(r["flag"] == "같음" and not r["diff"] for r in na["stepRows"]),
+              "identical path marks every step as 같음", [r["flag"] for r in na["stepRows"]])
+        check(len(na["nonGenrankLinks"]) == 1 and na["nonGenrankLinks"][0]["text"] == "사실 근거 보러 가기"
+              and na["nonGenrankLinks"][0]["href"].endswith("#connections"),
+              "only the internal facts scroll link is not an external GenRank link", na["nonGenrankLinks"])
+        check(na["resultHeadBottom"] is not None and -4 <= na["top"] - na["resultHeadBottom"] <= 100,
+              "next actions card sits directly under the result head", {"gap": (na["top"] - na["resultHeadBottom"]) if na["resultHeadBottom"] is not None else None})
         g["result_kicker"] = page.inner_text(".result-kicker")
         g["result_meta"] = page.inner_text(".result-meta")
         g["result_badge"] = page.inner_text(".result-badge")
@@ -1127,6 +1301,72 @@ def main():
         f = os.path.join(out, "desktop_result.png")
         page.screenshot(path=f)
         report["shots"].append(f)
+        page.evaluate("document.querySelector('#next-actions').scrollIntoView({block:'start'})")
+        time.sleep(0.25)
+        overflow(page, "desktop-result-next-actions")
+        dot_in_chrome(page, "desktop-result-next-actions")
+        f = os.path.join(out, "desktop_result_next_actions.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        # next puzzle button navigates to p02
+        page.click("#na-next-btn")
+        page.wait_for_url(re.compile(r"puzzles/p02/?$"), timeout=10000)
+        wait_game(page)
+        time.sleep(0.2)
+        np_title = page.inner_text("#hero-title")
+        report["daily"]["next_click"] = {"url": page.url, "title": np_title}
+        check("p02" in page.url and puzzles["puzzles"][1]["start_name"] in np_title and puzzles["puzzles"][1]["end_name"] in np_title,
+              "다음 퍼즐 바로 풀기 opens the next puzzle page (p02)", page.url)
+        # home with one solved puzzle: daily bar stats, first screen + connections screenshot
+        page.goto(base + "index.html", wait_until="networkidle")
+        wait_game(page)
+        time.sleep(0.25)
+        report["daily"]["home_after_p01_win"] = daily_info(page)
+        dh = report["daily"]["home_after_p01_win"]
+        check(dh["statsSolved"] == "18" and dh["statsStreak"] == "1" and "푼 퍼즐 18개" in dh["stats"] and "연속 도전 1일" in dh["stats"],
+              "daily bar on home shows 푼 퍼즐 N개 / 연속 도전 1일 (18 puzzles solved in this browser context)", dh["stats"])
+        page.screenshot(path=os.path.join(out, "desktop_home_first.png"))
+        report["shots"].append(os.path.join(out, "desktop_home_first.png"))
+        page.evaluate("document.querySelector('#connections').scrollIntoView({block:'start'})")
+        time.sleep(0.25)
+        cinfo = page.evaluate("() => ({top: Math.round(document.querySelector('#connections').getBoundingClientRect().top), headingTop: Math.round(document.querySelector('#connections-title').getBoundingClientRect().top), scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth})")
+        report["connections"]["home_scroll"] = cinfo
+        check(0 <= cinfo["headingTop"] <= 120 and cinfo["scrollW"] <= cinfo["clientW"] + 1,
+              "connections heading is visible under the sticky header when scrolled into view", cinfo)
+        dot_in_chrome(page, "desktop-connections-live")
+        overflow(page, "desktop-connections-live")
+        f = os.path.join(out, "desktop_connections.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        # in-page smooth scroll from a home result: solve p01 on home, click 사실 근거 보러 가기
+        page.evaluate("window.scrollTo(0, 0)")
+        time.sleep(0.15)
+        ok_home_p01 = solve_current(page, p01)
+        page.wait_for_selector(".result .step-card", timeout=20000)
+        time.sleep(0.25)
+        hna = page.evaluate("() => { const a=document.querySelector('#na-facts-link'); return a ? {href:a.getAttribute('href'), action:a.getAttribute('data-action')} : null; }")
+        page.click("#na-facts-link")
+        time.sleep(1.2)
+        sf = page.evaluate("() => ({y: Math.round(scrollY), top: Math.round(document.querySelector('#connections').getBoundingClientRect().top), headingTop: Math.round(document.querySelector('#connections-title').getBoundingClientRect().top), heading: document.querySelector('#connections-title').textContent, url: location.href})")
+        report["connections"]["scroll_facts"] = {"link": hna, "after": sf, "solved": ok_home_p01}
+        check(ok_home_p01 and hna is not None and hna["href"] == "#connections" and sf["heading"] == "데이터에서 찾은 최단 연결 6가지"
+              and 0 <= sf["headingTop"] <= 130 and sf["url"].endswith("index.html"),
+              "사실 근거 보러 가기 on a home result scrolls in-page to the connections heading", sf)
+        # today's date-seeded puzzle: solve it and check the daily bar completion mark
+        page.goto(base + "puzzles/" + daily_today["id"] + "/index.html", wait_until="networkidle")
+        wait_game(page)
+        time.sleep(0.2)
+        ok_daily = solve_current(page, daily_today)
+        page.wait_for_selector("#result-title", timeout=20000)
+        page.goto(base + "index.html", wait_until="networkidle")
+        wait_game(page)
+        time.sleep(0.25)
+        report["daily"]["home_after_daily_win"] = daily_info(page)
+        dd = report["daily"]["home_after_daily_win"]
+        check(ok_daily and dd["pid"] == daily_today["id"] and dd["solved"] == "1" and "오늘 퍼즐 완료" in dd["linkText"]
+              and dd["statsSolved"] == "18" and dd["statsStreak"] == "1",
+              "solving today's puzzle marks it completed on the daily bar (today %s)" % daily_today["id"],
+              {"solved": dd["solved"], "link": dd["linkText"], "stats": dd["stats"]})
         ctx.close()
 
         # ================= desktop: game over / hint / giveup / free =================
@@ -1326,6 +1566,28 @@ def main():
         f = os.path.join(out, "mobile_play_start.png")
         page.screenshot(path=f)
         report["shots"].append(f)
+        f = os.path.join(out, "mobile_home_first.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        report["daily"]["mobile_start"] = daily_info(page)
+        dm = report["daily"]["mobile_start"]
+        check(dm is not None and dm["visible"] and dm["pid"] == daily_today["id"] and dm["stats"] == "아직 푼 퍼즐이 없습니다" and not dm["overflowW"],
+              "mobile daily bar: today's puzzle + empty record line, no overflow", dm)
+        page.evaluate("document.querySelector('#connections').scrollIntoView({block:'start'})")
+        time.sleep(0.25)
+        report["connections"]["home_mobile"] = connections_info(page)
+        cm = report["connections"]["home_mobile"]
+        check(cm is not None and cm["count"] == 6 and cm["totalMarks"] >= 8 and not cm["overflowW"],
+              "mobile: 6 connection cards with highlighted snippets, no overflow",
+              {"count": cm["count"], "marks": cm["totalMarks"], "overflow": cm["overflowW"]} if cm else None)
+        overflow(page, "mobile-connections")
+        dot_in_chrome(page, "mobile-connections")
+        upjong_in_chrome(page, "mobile-connections")
+        f = os.path.join(out, "mobile_connections.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        page.evaluate("window.scrollTo(0, 0)")
+        time.sleep(0.15)
 
         mh = [c for c in m_start_choices if dist01[c["node"]] == dist01[p01["start"]] - 1][0]
         click_node(page, mh["node"])
@@ -1402,12 +1664,29 @@ def main():
               and len(mna["rows"]) == 2 and len(mna["questions"]) >= 3 and not mna["overflowW"],
               "mobile result: 다음 할 일 card with brand links, compare rows and question links, no overflow",
               {"brands": len(mna["brands"]), "rows": len(mna["rows"]), "q": len(mna["questions"]), "overflow": mna["overflowW"]} if mna else None)
+        check(mna is not None and len(mna["stepRows"]) == p01["steps"]
+              and all(len(r["cols"]) == 2 and len(r["links"]) == 4 and r["cols"][0]["k"] == "내 경로" and r["cols"][1]["k"] == "AI 최단" for r in mna["stepRows"])
+              and mna["stepLinksAllGenrank"] and mna["nextBtn"] is not None and mna["nextBtn"]["text"] == "다음 퍼즐 바로 풀기"
+              and mna["factsLink"] is not None and mna["factsLink"]["text"] == "사실 근거 보러 가기" and not mna["overflowW"],
+              "mobile result: step-by-step compare rows (my hop vs AI hop, GenRank links) + next puzzle + facts link",
+              {"steps": len(mna["stepRows"]), "next": mna["nextBtn"], "facts": mna["factsLink"]} if mna else None)
+        report["daily"]["mobile_after_win"] = daily_info(page)
+        dmw = report["daily"]["mobile_after_win"]
+        check(dmw is not None and dmw["statsSolved"] == "1" and dmw["statsStreak"] == "1",
+              "mobile daily bar updates after win", dmw["stats"] if dmw else None)
         g["mobile_start_src_strip"] = src_strip_info(page)
         overflow(page, "mobile-result")
         dot_in_chrome(page, "mobile-result")
         page.evaluate("document.querySelector('.result').scrollIntoView({block:'start'})")
         time.sleep(0.2)
         f = os.path.join(out, "mobile_result.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        page.evaluate("document.querySelector('#next-actions').scrollIntoView({block:'start'})")
+        time.sleep(0.25)
+        overflow(page, "mobile-result-next-actions")
+        dot_in_chrome(page, "mobile-result-next-actions")
+        f = os.path.join(out, "mobile_result_next_actions.png")
         page.screenshot(path=f)
         report["shots"].append(f)
 
@@ -1459,6 +1738,56 @@ def main():
     check(report["tutorial_data_check"]["neighbors_are_real_edges"] and report["tutorial_data_check"]["neighbor_edges_have_evidence"]
           and report["tutorial_data_check"]["neighbor_count"] == 6, "tutorial data: 6 real neighbors with evidence")
 
+    # ---------- connections data check against the real weekly snapshot ----------
+    facts_file = json.load(open(os.path.join(ROOT, "docs", "data", "facts.json"), encoding="utf-8"))
+    edge_kinds = {}
+    for a, b, k in graph["edges"]:
+        edge_kinds[(min(a, b), max(a, b))] = k
+    byname = {}
+    for i, n in enumerate(nodes):
+        byname.setdefault(n[0], i)
+    cdc = {"count": 0, "all_ok": True, "cards": []}
+    for fact in facts_file.get("facts", []):
+        conn = fact.get("connection")
+        ok = isinstance(conn, dict) and conn.get("steps_count", 0) >= 2 and len(conn.get("steps", [])) == conn.get("steps_count")
+        detail = {"fact": fact["id"]}
+        if ok:
+            idxs = [nd["idx"] for nd in conn["nodes"]]
+            detail["path"] = " → ".join(nd["name"] for nd in conn["nodes"])
+            detail["steps"] = conn["steps_count"]
+            ok = len(idxs) == conn["steps_count"] + 1 and all(nodes[i][0] == nd["name"] for i, nd in zip(idxs, conn["nodes"]))
+            for st in conn["steps"]:
+                a, b = st["a_idx"], st["b_idx"]
+                key = (min(a, b), max(a, b))
+                if key not in edge_kinds:
+                    ok = False
+                ev = evidence["e"].get("%d-%d" % key) or [[], []]
+                if edge_kinds.get(key, 0) & 1 and not ev[0]:
+                    ok = False
+                if edge_kinds.get(key, 0) & 2 and not ev[1]:
+                    ok = False
+                if not (st.get("snippet") or st.get("b_records")):
+                    ok = False
+                detail.setdefault("step_checks", []).append({
+                    "a": nodes[a][0], "b": nodes[b][0], "kind": st["kind"],
+                    "snippet": bool(st.get("snippet")), "b_records": len(st.get("b_records", [])),
+                    "q": (st.get("question") or {}).get("url", ""),
+                })
+            ok = ok and all(x["url"].startswith(GENRANK + "/e/") for x in conn["brand_links"])
+            ok = ok and all(x["url"].startswith(GENRANK + "/q/") for x in conn["question_links"])
+            ok = ok and all(x["url"].startswith(GENRANK + "/c/") for x in conn["cat_links"])
+            ok = ok and len(conn["brand_links"]) == len(idxs) and len(conn["question_links"]) >= 1
+            ok = ok and conn.get("week") == WEEK_TEXT
+            ok = ok and any(st.get("snippet") for st in conn["steps"])
+        detail["ok"] = bool(ok)
+        if not ok:
+            cdc["all_ok"] = False
+        cdc["cards"].append(detail)
+        cdc["count"] += 1
+    report["connections_data_check"] = cdc
+    check(cdc["count"] == 6 and cdc["all_ok"], "connections data: 6 facts each have a real 2+ hop path, evidence snippets, GenRank brand/question/field links",
+          [c for c in cdc["cards"] if not c["ok"]])
+
     # ---------- static HTML checks + raw scans ----------
     idx_html = fetch(urljoin(base, "index.html"))
     p01_html = fetch(urljoin(base, "puzzles/p01/index.html"))
@@ -1478,10 +1807,19 @@ def main():
         "p01_static_has_8_tiles": (len(re.findall(r'class="neighbor[^"]*"[^>]*data-action="pick" data-node="\d+"', p01_html)) == 8),
         "p01_static_has_src_strip": ("class=\"src-strip\"" in p01_html and "/ko-kr/q/" in p01_html),
         "appjs_has_next_actions": all(x in appjs_txt for x in ("next-actions", "다음 할 일", "내가 찾은 경로", "AI 최단 경로", "copy-result")),
+        "appjs_has_next_actions_v8": all(x in appjs_txt for x in ("stepCompareHTML", "다음 퍼즐 바로 풀기", "오늘의 퍼즐 결과 복사", "사실 근거 보러 가기", "na-steps", "scroll-facts")),
+        "appjs_has_daily_bar": all(x in appjs_txt for x in ("function dailyPuzzle", "updateDailyBar", "daily-stats", "acp.v1.days", "연속 도전", "function markAttemptDay")),
         "appjs_has_src_strip": ("function srcStripHTML" in appjs_txt and "src-strip" in appjs_txt),
         "appjs_has_slow_and_retry": all(x in appjs_txt for x in ("slow-note", "fetchErrorText", "다시 시도", "다시 불러오기")),
         "css_has_next_actions_and_src_strip": all(x in css_txt for x in (".src-strip", ".next-actions", ".path-compare", ".na-brands")),
-        "appjs_no_daily_rotation": "dailyPuzzle" not in appjs_txt,
+        "css_has_v8": all(x in css_txt for x in (".daily-bar", ".conn-card", ".conn-path", ".conn-node", ".conn-quote", ".na-steps", ".na-actions")),
+        "index_has_daily_bar": all(x in idx_html for x in ('id="daily-bar"', 'id="daily-link"', 'id="daily-stats"', 'id="daily-date"', '오늘의 퍼즐')),
+        "index_has_connections_section": ('id="connections"' in idx_html and '데이터에서 찾은 최단 연결 6가지' in idx_html and idx_html.count('class="conn-card"') == 6),
+        "index_connections_all_have_path_snippet_links": _connections_static_ok(idx_html),
+        "index_has_flow_guide": all(x in idx_html for x in ('id="after-solve"', '퍼즐을 풀면', '다음 퍼즐 바로 풀기', '오늘의 퍼즐 결과 복사', '사실 근거 보러 가기')),
+        "p01_has_flow_guide": all(x in p01_html for x in ('id="after-solve"', '퍼즐을 풀면', '다음 퍼즐 바로 풀기', '사실 근거 보러 가기')),
+        "facts_page_has_connections": ('class="conn-card"' in facts_html and facts_html.count('class="conn-card"') == 6 and _connections_static_ok(facts_html)),
+        "about_mentions_v8": all(x in about_html for x in ('데이터에서 찾은 최단 연결 6가지', '다음 퍼즐 바로 풀기', '오늘의 퍼즐 결과 복사', '사실 근거 보러 가기', '연속 도전 일수')),
         "index_has_tutorial": 'id="tutorial"' in idx_html,
         "index_has_tut_data": 'id="tut-data"' in idx_html,
         "index_has_open_button": 'data-action="open-tutorial"' in idx_html,
@@ -1514,6 +1852,19 @@ def main():
         if isinstance(v, bool):
             check(v, "static: " + k)
     docs_root = os.path.join(ROOT, "docs")
+    # README screenshots committed under docs/screenshots/
+    shot_dir = os.path.join(docs_root, "screenshots")
+    shot_names = ["desktop_home.png", "mobile_home.png", "desktop_connections.png", "mobile_connections.png",
+                  "desktop_result_next_actions.png", "mobile_result_next_actions.png"]
+    readme_txt = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+    report["screenshots"] = {
+        "dir": "docs/screenshots",
+        "present": {n: (os.path.isfile(os.path.join(shot_dir, n)) and os.path.getsize(os.path.join(shot_dir, n)) > 20000) for n in shot_names},
+        "readme_refs": {n: ("docs/screenshots/" + n) in readme_txt for n in shot_names},
+    }
+    check(all(report["screenshots"]["present"].values()) and all(report["screenshots"]["readme_refs"].values()),
+          "docs/screenshots: mobile + desktop PNGs committed and referenced by README",
+          report["screenshots"])
     awkward_files = []
     for dp, _dn, fn in os.walk(docs_root):
         rel_dir = os.path.relpath(dp, docs_root).replace("\\", "/")
@@ -1532,6 +1883,27 @@ def main():
                     awkward_files.append(os.path.relpath(p, ROOT))
     report["awkward_move_wording_files"] = awkward_files
     check(not awkward_files, "no awkward '최단 + 2칸' wording in generated HTML/JS/CSS", awkward_files)
+    # API key exposure: public docs files (html/js/css/json) and live pages must never contain a key
+    key_files = []
+    for dp, _dn, fn in os.walk(docs_root):
+        for name in fn:
+            if name.endswith((".html", ".js", ".css", ".json", ".txt", ".xml", ".svg")):
+                p = os.path.join(dp, name)
+                txt = open(p, encoding="utf-8", errors="ignore").read()
+                for hit in api_key_hits(txt):
+                    key_files.append({"file": os.path.relpath(p, ROOT), "hit": hit})
+    for rel in ("index.html", "assets/app.js", "assets/style.css", "data/facts.json", "about/index.html"):
+        try:
+            txt = fetch(urljoin(base, rel))
+            for hit in api_key_hits(txt):
+                report["api_key_exposure"].append({"live": rel, "hit": hit})
+        except Exception as exc:
+            report["api_key_exposure"].append({"live": rel, "fetch_error": str(exc)})
+    report["api_key_exposure"].extend(key_files)
+    report["api_key_browser_direct_calls"] = ("genrank.com/api" in appjs_txt or "Authorization" in appjs_txt)
+    check(not report["api_key_exposure"] and not report["api_key_browser_direct_calls"],
+          "no API key exposure in docs/live files and no browser call to the GenRank API",
+          [report["api_key_exposure"][:5], report["api_key_browser_direct_calls"]])
     check(not report["middle_dot_pages"] and not report["middle_dot_raw_files"], "no middle dot (·) in UI copy / raw files",
           [report["middle_dot_pages"], report["middle_dot_raw_files"]])
     check(not report["upjong_pages"] and not report["upjong_raw_files"], "no 업종 wording anywhere",

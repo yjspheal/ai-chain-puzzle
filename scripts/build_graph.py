@@ -257,6 +257,18 @@ def _join_pieces(pa, pb):
     return re.sub(r"\s+", " ", out).strip()
 
 
+# Korean spellings that AI answers use for a few Latin-script names. Tried only when the
+# name itself is not found, so snippets for other pairs stay exactly the same.
+SNIPPET_ALIASES = {
+    "häagen-dazs": ["하겐다즈"],
+}
+
+
+def _alias_variants(name):
+    base = re.sub(r"\s*\(.*?\)\s*", " ", name).strip().lower()
+    return [a.lower() for a in SNIPPET_ALIASES.get(base, [])]
+
+
 def find_snippet(segments, name_a, name_b, limit=170):
     """Excerpt from one AI answer that contains both names (highlight-ready).
 
@@ -266,6 +278,11 @@ def find_snippet(segments, name_a, name_b, limit=170):
     va, vb = name_variants(name_a), name_variants(name_b)
     ia = [i for i, s in enumerate(segments) if any(v in s.lower() for v in va)]
     ib = [i for i, s in enumerate(segments) if any(v in s.lower() for v in vb)]
+    if not ia or not ib:
+        va = va + _alias_variants(name_a)
+        vb = vb + _alias_variants(name_b)
+        ia = [i for i, s in enumerate(segments) if any(v in s.lower() for v in va)]
+        ib = [i for i, s in enumerate(segments) if any(v in s.lower() for v in vb)]
     if not ia or not ib:
         return None
     common = [i for i in ia if i in set(ib)]

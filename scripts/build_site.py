@@ -497,29 +497,367 @@ def fact_mini(fact, idx, base):
     )
 
 
-def fact_card(fact, idx):
-    stats = "".join(
-        '<div><dt>' + esc(s["label"]) + '</dt><dd>' + esc(s["value"]) + '</dd></div>' for s in fact.get("stats", []))
+# ---------------------------------------------------------------------------
+# v8: facts with a real shortest connection (path + AI answer snippet + GenRank links)
+# ---------------------------------------------------------------------------
+# Each fact in data/facts.json gets a `connection` built from the same weekly graph:
+#   출발 → 경유 → 도착 real path, the AI answer snippet (or same-source citation) for each
+#   hop, and direct GenRank.com brand / question / field links.
+# Curated names are verified on every build; if a weekly refresh removes a name, the
+# builder falls back to the top connection with real evidence so the section never breaks.
+FACT_CONNECTION_PATHS = {
+    "bridge-champions": ["코오롱스포츠", "Hoka", "ASICS"],
+    "cross-category-scarcity": ["Google Gemini", "Adobe Firefly", "Photoshop"],
+    "model-agreement": ["ChatGPT", "뤼튼 (Wrtn)", "클로바 X"],
+    "model-length": ["Technivorm Moccamaster KBGV Select", "필립스 1200 시리즈", "Breville Bambino Plus"],
+    "two-category-bridges": ["전북은행", "KB증권", "토스증권"],
+}
+
+NAME_HTML_ALIASES = {
+    "häagen-dazs": ["하겐다즈"],
+}
+
+
+def _clean_snippet(text):
+    s = re.sub(r"\[강조 표시 (?:시작|끝)\]\s*", "", str(text or ""))
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _highlight_variants(names):
+    vs = []
+    for nm in names or []:
+        nm = str(nm or "")
+        if not nm:
+            continue
+        cands = [nm]
+        base = re.sub(r"\s*\(.*?\)\s*", " ", nm).strip()
+        if base and base != nm:
+            cands.append(base)
+        for a in NAME_HTML_ALIASES.get(base.strip().lower(), []):
+            cands.append(a)
+        for v in cands:
+            if v and v not in vs:
+                vs.append(v)
+    vs.sort(key=lambda x: -len(x))
+    return vs
+
+
+def highlight_quote_html(text, names):
+    """Same highlight rule as app.js highlightQuote; middle dots become &#183; in the file."""
+    text = str(text if text is not None else "")
+    vs = _highlight_variants(names)
+    if not vs:
+        return site_text(text)
+    pat = re.compile("(" + "|".join(re.escape(v) for v in vs) + ")", re.IGNORECASE)
+    parts = pat.split(text)
+    out = []
+    for i, part in enumerate(parts):
+        if i % 2 == 1:
+            out.append('<mark class="rel-mark">' + site_text(part) + "</mark>")
+        else:
+            out.append(site_text(part))
+    return "".join(out)
+
+
+def build_fact_connections(graph, puzzles, facts, evidence):
+    nodes, cats, questions, models = graph["nodes"], graph["cats"], graph["questions"], graph["models"]
+    byname = {}
+    for i, n in enumerate(nodes):
+        byname.setdefault(n[0], i)
+    kindmap = {}
+    adj = {}
+    for a, b, k in graph["edges"]:
+        kindmap[(min(a, b), max(a, b))] = k
+        adj.setdefault(a, []).append(b)
+        adj.setdefault(b, []).append(a)
+    evmap = evidence.get("e", {})
+    snippets, urls = evidence.get("snippets", []), evidence.get("urls", [])
+
+    def has_snippet(a, b):
+        ev = evmap.get("%d-%d" % (min(a, b), max(a, b))) or [[], []]
+        return any(r[2] is not None and 0 <= r[2] < len(snippets) for r in (ev[0] or []))
+
+    def step_obj(a, b):
+        key = (min(a, b), max(a, b))
+        k = kindmap.get(key, 0)
+        ev = evmap.get("%d-%d" % key) or [[], []]
+        A, B = ev[0] or [], ev[1] or []
+        badges = []
+        if k & 1:
+            badges.append({"text": "AI 답변에 함께 언급", "src": False})
+        if k & 2:
+            dom = ""
+            for r in B[:1]:
+                if 0 <= r[4] < len(urls):
+                    u = urls[r[4]]
+                    dom = u[2] or u[1] or u[0]
+            badges.append({"text": "같은 출처 사이트 인용" + (" (" + dom + ")" if dom else ""), "src": True})
+        qobj, model, snip = None, None, None
+        for rec in A:
+            if rec[2] is not None and 0 <= rec[2] < len(snippets):
+                qn = questions[rec[0]]
+                qobj = {"text": qn[1], "url": q_url(qn)}
+                model = models[rec[1]][1]
+                snip = snippets[rec[2]]
+                break
+        if qobj is None and A:
+            qn = questions[A[0][0]]
+            qobj = {"text": qn[1], "url": q_url(qn)}
+            model = models[A[0][1]][1]
+        brecs = []
+        if snip is None:
+            for r in B[:1]:
+                q1, m1, q2, m2, ui = r[:5]
+                u = urls[ui] if 0 <= ui < len(urls) else ["", "", ""]
+                qn1, qn2 = questions[q1], questions[q2]
+                brecs.append({
+                    "domain": u[2] or u[1] or u[0], "url": u[0],
+                    "q1": qn1[1], "q1u": q_url(qn1), "m1": models[m1][1],
+                    "q2": qn2[1], "q2u": q_url(qn2), "m2": models[m2][1],
+                })
+        return k, badges, qobj, model, snip, brecs
+
+    def conn_from_ids(idx_list):
+        if not idx_list or len(idx_list) < 2:
+            return None
+        for a, b in zip(idx_list, idx_list[1:]):
+            if (min(a, b), max(a, b)) not in kindmap:
+                return None
+        steps = []
+        for j, (a, b) in enumerate(zip(idx_list, idx_list[1:])):
+            k, badges, qobj, model, snip, brecs = step_obj(a, b)
+            if not (snip or brecs):
+                return None
+            steps.append({
+                "no": j + 1, "a_idx": a, "b_idx": b, "kind": k,
+                "a_name": nodes[a][0], "b_name": nodes[b][0],
+                "badges": badges, "question": qobj, "model": model,
+                "snippet": snip, "b_records": brecs,
+            })
+        out_nodes = []
+        for j, i in enumerate(idx_list):
+            nd = nodes[i]
+            pos = "출발" if j == 0 else ("도착" if j == len(idx_list) - 1 else "경유")
+            out_nodes.append({
+                "idx": i, "name": nd[0], "slug": nd[1] or nd[0],
+                "cat": cats[nd[2]][1], "cats": [cats[c][1] for c in nd[3]],
+                "url": e_url(nd), "pos": pos,
+            })
+        brand_links, seen = [], set()
+        for s in steps:
+            for i in (s["a_idx"], s["b_idx"]):
+                if i not in seen:
+                    seen.add(i)
+                    brand_links.append({"name": nodes[i][0], "url": e_url(nodes[i])})
+        cat_links, seen_cat = [], set()
+        for i in idx_list:
+            for c in nodes[i][3]:
+                if c not in seen_cat:
+                    seen_cat.add(c)
+                    cat_links.append({"name": cats[c][1], "url": c_url(cats, c)})
+        qlinks, qseen = [], set()
+        for s in steps:
+            if s["question"] and s["question"]["url"] not in qseen:
+                qseen.add(s["question"]["url"])
+                qlinks.append(s["question"])
+            for b in s["b_records"]:
+                for txt, u in ((b["q1"], b["q1u"]), (b["q2"], b["q2u"])):
+                    if u not in qseen:
+                        qseen.add(u)
+                        qlinks.append({"text": txt, "url": u})
+        return {
+            "steps": steps, "nodes": out_nodes, "steps_count": len(idx_list) - 1,
+            "brand_links": brand_links, "cat_links": cat_links, "question_links": qlinks,
+            "week": "%s (%s)" % (WEEK_LABEL, WEEK_START),
+        }
+
+    def resolve_names(names):
+        idx = []
+        for nm in names:
+            if nm not in byname:
+                return None
+            idx.append(byname[nm])
+        if len(set(idx)) != len(idx):
+            return None
+        return conn_from_ids(idx)
+
+    facts_list = facts.get("facts", [])
+    plist = puzzles.get("puzzles", [])
+    out = {}
+    for f in facts_list:
+        cid = f["id"]
+        conn = None
+        if cid == "icecream-to-insurance" and len(plist) > 1:
+            conn = conn_from_ids(plist[1]["path"])
+        if conn is None and cid in FACT_CONNECTION_PATHS:
+            conn = resolve_names(FACT_CONNECTION_PATHS[cid])
+        if conn is None:
+            best = None
+            for (a, b), k in kindmap.items():
+                if not (k & 1) or not has_snippet(a, b):
+                    continue
+                sc = nodes[a][4] + nodes[b][4]
+                if best is None or sc > best[0]:
+                    best = (sc, a, b)
+            if best is not None:
+                _, a, b = best
+                ext = None
+                for c in sorted(adj.get(b, []), key=lambda x: -nodes[x][4]):
+                    if c != a and has_snippet(b, c):
+                        ext = c
+                        break
+                conn = conn_from_ids([a, b] + ([ext] if ext is not None else []))
+            if conn is None and plist:
+                conn = conn_from_ids(plist[0]["path"])
+        if conn:
+            conn["fact_id"] = cid
+            out[cid] = conn
+    return out
+
+
+def conn_block_html(conn):
+    parts = ['<div class="conn-path" aria-label="최단 연결 경로">']
+    for j, nd in enumerate(conn["nodes"]):
+        pos = nd["pos"]
+        cls = "is-start" if pos == "출발" else ("is-end" if pos == "도착" else "is-via")
+        parts.append(
+            '<a class="conn-node ' + cls + '" href="' + esc(nd["url"]) + '" target="_blank" rel="noopener" '
+            'title="GenRank.com 브랜드 페이지"><span class="cn-pos">' + pos + '</span>'
+            '<span class="cn-name">' + site_text(nd["name"]) + '</span>'
+            '<span class="cn-cat">' + site_text(nd["cat"]) + '</span></a>'
+        )
+        if j < len(conn["nodes"]) - 1:
+            parts.append('<span class="conn-arrow" aria-hidden="true">→</span>')
+    parts.append('</div><ol class="conn-steps">')
+    for st in conn["steps"]:
+        badge_html = "".join(
+            '<span class="rel-badge' + (' rel-badge-src' if b["src"] else '') + '">' + site_text(b["text"]) + '</span>'
+            for b in st["badges"])
+        head = '<div class="conn-step-head"><span class="step-no">' + str(st["no"]) + '칸</span>' + badge_html
+        if st.get("question"):
+            head += ('<a class="conn-q" href="' + esc(st["question"]["url"]) + '" target="_blank" rel="noopener">'
+                     + site_text(st["question"]["text"]) + '</a>')
+        if st.get("model"):
+            head += '<span class="rel-model">' + site_text(st["model"]) + '</span>'
+        head += '</div>'
+        body = ""
+        if st.get("snippet"):
+            body += ('<blockquote class="conn-quote">'
+                     + highlight_quote_html(_clean_snippet(st["snippet"]), [st["a_name"], st["b_name"]]) + '</blockquote>')
+        if not st.get("snippet"):
+            if st.get("b_records"):
+                for b in st["b_records"]:
+                    body += (
+                        '<div class="conn-src">'
+                        '<div class="conn-src-head"><span class="rel-tag">같은 출처 사이트 인용</span>'
+                        '<a class="rel-domain" href="' + esc(b["url"]) + '" target="_blank" rel="noopener nofollow">'
+                        + site_text(b["domain"]) + '</a></div>'
+                        '<div class="conn-src-row"><span class="rel-cmp-k">질문 1</span><a class="rel-q" href="' + esc(b["q1u"])
+                        + '" target="_blank" rel="noopener">' + site_text(b["q1"]) + '</a><span class="rel-model">'
+                        + site_text(b["m1"]) + '</span></div>'
+                        '<div class="conn-src-row"><span class="rel-cmp-k">질문 2</span><a class="rel-q" href="' + esc(b["q2u"])
+                        + '" target="_blank" rel="noopener">' + site_text(b["q2"]) + '</a><span class="rel-model">'
+                        + site_text(b["m2"]) + '</span></div>'
+                        '<p class="conn-src-note">서로 다른 두 질문의 답변이 이 출처를 함께 인용했습니다.</p></div>'
+                    )
+            else:
+                body += '<p class="rel-note">이 답변에서 두 이름이 함께 언급됐어요.</p>'
+        parts.append('<li class="conn-step" data-a="' + str(st["a_idx"]) + '" data-b="' + str(st["b_idx"]) + '">'
+                     + head + body + '</li>')
+    parts.append('</ol><div class="conn-links">')
+    parts.append('<span class="rel-link-set"><span class="rel-lk-label">GenRank 브랜드</span><span class="rel-pills">'
+                 + "".join('<a class="rel-pill" href="' + esc(x["url"]) + '" target="_blank" rel="noopener">'
+                           + site_text(x["name"]) + '</a>' for x in conn["brand_links"])
+                 + '</span></span>')
+    parts.append('<span class="rel-link-set"><span class="rel-lk-label">GenRank 질문</span><span class="rel-pills">'
+                 + "".join('<a class="rel-pill conn-pill-q" href="' + esc(x["url"]) + '" target="_blank" rel="noopener">'
+                           + site_text(x["text"]) + '</a>' for x in conn["question_links"])
+                 + '</span></span>')
+    parts.append('<span class="rel-link-set"><span class="rel-lk-label">GenRank 질문 분야</span><span class="rel-pills">'
+                 + "".join('<a class="rel-pill" href="' + esc(x["url"]) + '" target="_blank" rel="noopener">'
+                           + site_text(x["name"]) + '</a>' for x in conn["cat_links"])
+                 + '</span></span>')
+    parts.append('<span class="rel-week">측정 주 ' + esc(conn["week"]) + '</span></div>')
+    return "".join(parts)
+
+
+def connection_card_html(fact, idx, conn, show_stats=False, show_groups=False):
+    stats = ""
+    if show_stats:
+        st = "".join('<div><dt>' + site_text(s["label"]) + '</dt><dd>' + site_text(s["value"]) + '</dd></div>'
+                     for s in fact.get("stats", []))
+        if st:
+            stats = '<dl class="fact-stats">' + st + '</dl>'
     groups = ""
-    if fact.get("groups"):
+    if show_groups and fact.get("groups"):
         rows = "".join(
-            '<tr><td>' + esc(g["cats"][0]) + ' ↔ ' + esc(g["cats"][1]) + '</td><td>' + esc(", ".join(g["names"])) + '</td></tr>'
-            for g in fact["groups"])
-        groups = ('<table class="fact-table"><thead><tr><th>두 분야</th><th>함께 나온 이름</th></tr></thead>'
-                  '<tbody>' + rows + '</tbody></table>')
-    ev = "".join(
-        '<li><a href="' + esc(e["url"]) + '" target="_blank" rel="noopener">' + esc(e["label"]) + '</a></li>'
-        for e in fact.get("evidence", []))
+            '<tr><td>' + site_text(g["cats"][0]) + ' ↔ ' + site_text(g["cats"][1]) + '</td><td>'
+            + site_text(", ".join(g["names"])) + '</td></tr>' for g in fact["groups"])
+        groups = ('<details class="conn-groups"><summary>두 분야에 함께 나온 이름 ' + str(len(fact["groups"]))
+                  + '쌍 전체 보기</summary><table class="fact-table"><thead><tr><th>두 분야</th><th>함께 나온 이름</th>'
+                  '</tr></thead><tbody>' + rows + '</tbody></table></details>')
     return (
-        '<article class="fact-card" id="' + esc(fact["id"]) + '">'
-        '<div class="fact-head"><span class="fact-kicker">사실 ' + str(idx + 1).zfill(2) + '</span>'
-        '<span class="fact-headline">' + esc(fact["headline"]) + '</span></div>'
-        '<h2 class="fact-title">' + esc(fact["title"]) + '</h2>'
-        '<p class="fact-body">' + esc(pub_fact_body(fact["body"])) + '</p>'
-        + ('<dl class="fact-stats">' + stats + '</dl>' if stats else '') +
-        groups +
-        '<ul class="fact-evidence">' + ev + '</ul>'
+        '<article class="conn-card" id="conn-' + esc(fact["id"]) + '" data-fact="' + esc(fact["id"]) + '">'
+        '<span class="fact-anchor" id="' + esc(fact["id"]) + '"></span>'
+        '<div class="conn-head"><span class="fact-kicker">사실 ' + str(idx + 1).zfill(2) + '</span>'
+        '<span class="fact-headline">' + site_text(fact["headline"]) + '</span></div>'
+        '<h3 class="conn-title">' + site_text(fact["title"]) + '</h3>'
+        '<p class="conn-result">' + site_text(pub_fact_body(fact["body"])) + '</p>'
+        + (conn_block_html(conn) if conn else '') +
+        stats + groups +
         '</article>'
+    )
+
+
+def connections_section_html(facts, meta, base, link_to_facts=True):
+    c = meta["counts"]
+    cards = "".join(
+        connection_card_html(f, i, f.get("connection"), show_stats=False) for i, f in enumerate(facts["facts"]))
+    more = ('<a href="' + base + 'facts/index.html">사실 수치와 표까지 보기 →</a>') if link_to_facts else ''
+    return (
+        '<section class="section" id="connections" aria-labelledby="connections-title">\n'
+        '<div class="section-head"><h2 id="connections-title">데이터에서 찾은 최단 연결 '
+        + str(facts["count"]) + '가지</h2>' + more + '</div>\n'
+        '<p class="conn-intro">' + str(c["categories"]) + '개 분야, ' + num(c["questions"]) + '개 질문, AI '
+        + str(c["models"]) + '곳의 답변 ' + num(c["responses"])
+        + '개를 연결망으로 엮어 찾은 결과입니다. 연결마다 실제 경로와 AI 답변 원문 발췌, '
+        'GenRank.com 원문 링크를 붙였습니다. 경로의 단어를 누르면 GenRank.com 브랜드 페이지가 열립니다.</p>\n'
+        '<div class="conn-list">' + cards + '</div>\n'
+        '</section>\n'
+    )
+
+
+def flow_guide_html():
+    return (
+        '<section class="section prose flow-guide" id="after-solve">\n'
+        '<h2>퍼즐을 풀면</h2>\n'
+        '<ol>'
+        '<li>목표에 닿으면 <strong>성공! N칸 만에 도착 (최단 K칸)</strong>과 지나온 칸마다의 연결 근거(질문, AI 답변 발췌, GenRank 링크)가 나옵니다.</li>'
+        '<li><strong>다음 할 일</strong> 카드에서 경유한 브랜드의 GenRank.com 페이지를 열고, '
+        '<strong>내가 찾은 경로와 AI 최단 경로</strong>를 한 칸씩 나란히 비교합니다.</li>'
+        '<li>같은 카드에서 <strong>다음 퍼즐 바로 풀기</strong>, <strong>오늘의 퍼즐 결과 복사</strong>, '
+        '<strong>사실 근거 보러 가기</strong>로 바로 이어집니다.</li>'
+        '</ol>\n'
+        '<p>막히면 <strong>힌트</strong>를 한 번 쓸 수 있고, <strong>포기하고 정답 보기</strong>를 누르면 최단 경로와 같은 결과 화면이 열립니다.</p>\n'
+        '</section>\n'
+    )
+
+
+def daily_bar_html(puzzles):
+    pz = today_puzzle(puzzles)
+    d = datetime.date.fromisoformat(BUILD_DATE)
+    date_ko = "%d월 %d일 %s" % (d.month, d.day, "월화수목금토일"[d.weekday()] + "요일")
+    link = ""
+    if pz:
+        link = ('<a class="db-link" id="daily-link" data-pid="' + pz["id"] + '" href="puzzles/' + pz["id"] + '/">퍼즐 '
+                + pz["id"] + ' ' + site_text(pz["start_name"]) + ' → ' + site_text(pz["end_name"])
+                + ' (최단 ' + str(pz["steps"]) + '칸) 풀기 →</a>')
+    return (
+        '<div class="daily-bar" id="daily-bar" aria-label="오늘의 퍼즐과 기록">'
+        '<span class="db-main"><span class="db-k">오늘의 퍼즐</span>'
+        '<span class="db-date" id="daily-date">' + date_ko + '</span>' + link + '</span>'
+        '<span class="db-stats" id="daily-stats">아직 푼 퍼즐이 없습니다</span>'
+        '</div>'
     )
 
 
@@ -676,7 +1014,7 @@ def tutorial_modal_html(tut, page_key):
         '<span class="tut-cat">' + esc(short_cat_name(nodes[str(i)]["cat"])) + '</span></button>'
         for i in opt_ids)
     data_json = json.dumps(tut, ensure_ascii=False).replace("</", "<\\/")
-    cta = "오늘의 퍼즐 시작하기" if page_key == "home" else "퍼즐 시작하기"
+    cta = "퍼즐 시작하기"
     return (
         '<div class="tut-overlay" id="tutorial" hidden>\n'
         '<div class="tut-card" role="dialog" aria-modal="true" aria-labelledby="tut-title" tabindex="-1">\n'
@@ -728,26 +1066,24 @@ def build_home(graph, puzzles, facts, meta, evidence):
 
     hero = (
         '<main class="wrap main">\n'
+        + daily_bar_html(puzzles) + '\n'
         '<div class="topline">\n'
-        '<p class="eyebrow"><span id="hero-eyebrow-label">오늘의 퍼즐</span>'
+        '<p class="eyebrow"><span id="hero-eyebrow-label">대표 퍼즐</span>'
         '<span class="eyebrow-sep">/</span>'
         '<span class="eyebrow-date" id="today-date">' + BUILD_DATE_KO + '</span></p>\n'
         + tutorial_open_button_html() +
         '</div>\n'
-        '<p class="intro-line" id="intro-line">' + site_text(today["start_name"]) + '에서 ' + site_text(today["end_name"])
-        + '까지, AI 6곳의 답변에 함께 나온 이름만 눌러 최단 ' + str(today["steps"]) + '칸 안에 도착해 보세요.</p>\n'
-        '<p class="intro-note" id="intro-note">매주 월요일 새 측정 주 데이터로 퍼즐 ' + str(len(plist))
-        + '개가 새로 만들어집니다. 푼 퍼즐과 연속 일수는 이 브라우저에만 저장됩니다.</p>\n'
+        '<p class="intro-line" id="intro-line">내 브랜드가 AI 답변에서 어떤 말과 묶이는지, 매일 한 판씩 따라가 보세요. '
+        + site_text(today["start_name"]) + '에서 ' + site_text(today["end_name"])
+        + '까지, AI 6곳의 답변에 함께 나온 이름만 눌러 최단 ' + str(today["steps"]) + '칸 안에 도착하면 됩니다.</p>\n'
+        '<p class="intro-note" id="intro-note">AI 답변에 자기 브랜드나 관심 브랜드가 어떤 단어와 함께 나오는지 궁금할 때 씁니다. '
+        '매일 00시에 오늘의 퍼즐이 바뀌고, 매주 월요일 새 측정 주 데이터로 퍼즐 ' + str(len(plist))
+        + '개가 다시 만들어집니다. 푼 퍼즐과 연속 도전 일수는 이 브라우저에만 저장됩니다.</p>\n'
         + static_game_html(today, graph, evidence) + '\n'
+        + flow_guide_html()
     )
 
-    facts_prev = (
-        '<section class="section">\n'
-        '<div class="section-head"><h2>그래프에서 찾은 사실</h2>'
-        '<a href="facts/index.html">사실 6개 전체 보기 →</a></div>\n'
-        '<div class="facts-preview">' + "".join(fact_mini(f, i, "") for i, f in enumerate(facts["facts"][:3])) + '</div>\n'
-        '</section>\n'
-    )
+    conn_sec = connections_section_html(facts, meta, "", link_to_facts=True)
 
     cards = "".join(puzzle_card(p, cats, "", today_id=today["id"]) for p in plist)
     plist_sec = (
@@ -760,7 +1096,7 @@ def build_home(graph, puzzles, facts, meta, evidence):
         '</section>\n'
     )
 
-    body = hero + facts_prev + plist_sec + '</main>\n'
+    body = hero + conn_sec + plist_sec + '</main>\n'
     if TUTORIAL:
         body += tutorial_modal_html(TUTORIAL, "home")
     jsonld = {
@@ -797,6 +1133,7 @@ def build_puzzle_page(graph, puzzles, facts, meta, pz, idx, evidence):
         + tutorial_open_button_html() +
         '</div>\n'
         + static_game_html(pz, graph, evidence) + '\n'
+        + flow_guide_html() +
         '<section class="section prose">\n'
         '<h2>이 퍼즐에 쓰인 데이터</h2>\n'
         '<ul>'
@@ -864,7 +1201,9 @@ def build_puzzles_index(graph, puzzles, facts, meta):
 
 def build_facts_page(graph, puzzles, facts, meta):
     base = "../"
-    cards = "".join(fact_card(f, i) for i, f in enumerate(facts["facts"]))
+    cards = "".join(
+        connection_card_html(f, i, f.get("connection"), show_stats=True, show_groups=True)
+        for i, f in enumerate(facts["facts"]))
     body = (
         '<main class="wrap main">\n'
         '<nav class="crumbs" aria-label="위치"><a href="' + base + 'index.html">오늘의 퍼즐</a><span class="sep">/</span><span>그래프에서 찾은 사실</span></nav>\n'
@@ -907,8 +1246,10 @@ def build_about_page(graph, puzzles, facts, meta):
         '측정 주 ' + WEEK_LABEL + ' (' + WEEK_START + '), 데이터 출처 GenRank.com.</p>\n'
         '</section>\n'
         '<section class="section prose">\n'
-        '<h2>오늘의 퍼즐</h2>\n'
-        '<p>매일 00:00 KST에 출발 단어와 목표 단어가 바뀝니다. 두 단어는 서로 이름이 오른 분야가 겹치지 않는 곳에서 고르고, '
+        '<h2>오늘의 퍼즐과 대표 퍼즐</h2>\n'
+        '<p>맨 위 한 줄 바에 오늘의 퍼즐(날짜 기준으로 18개 중 하나가 매일 00:00 KST에 바뀝니다)과 푼 퍼즐 수, 연속 도전 일수를 보여 줍니다. '
+        '그 아래에는 대표 퍼즐 p01(하나은행 → DB손해보험)이 항상 열려 있어 정적 HTML과 브라우저 화면이 같고, 오늘의 퍼즐 바를 누르면 그날의 퍼즐 페이지로 바로 갑니다. '
+        '두 단어는 서로 이름이 오른 분야가 겹치지 않는 곳에서 고르고, '
         '최단 2~4칸으로 이어집니다. 위키백과 게임처럼, 매 턴 지금 단어와 실제로 연결된 이웃 중 6~8개만 보여 주고 그중에서 최소 칸수로 목표에 닿으면 됩니다. '
         '목표가 바로 이웃이면 목표를, 아니면 최단 경로로 이어지는 이웃을 반드시 넣고, 나머지는 질문 분야가 최대한 겹치지 않게 골라 섞습니다. '
         '이동 횟수는 최단 거리보다 2번까지 더 누를 수 있고, 그 안에 닿지 못하면 그 자리에서 멈춥니다. 뒤로 가면 쓴 횟수 1번을 돌려받습니다.</p>\n'
@@ -960,6 +1301,15 @@ def build_about_page(graph, puzzles, facts, meta):
         '같은 문서를 근거로 한 연결이라 인정했지만, 문서 하나의 영향이 크다는 점은 퍼즐을 볼 때 알아 두면 좋습니다.</li>'
         '<li>퍼즐의 출발과 목표 단어는 사람이 고른 뒤 BFS로 최단 거리와 근거를 검증했고, 데이터가 바뀌어 검증에 실패한 쌍은 자동 선택으로 채웁니다.</li>'
         '</ul>\n'
+        '<h2>데이터에서 찾은 최단 연결 6가지</h2>\n'
+        '<p>홈과 <a href="' + base + 'facts/index.html">사실 페이지</a>에 이번 주 그래프에서 찾은 사실 6개를 최단 연결로 펼쳐 보여 줍니다. '
+        '연결마다 출발, 경유, 도착 단어를 실제 경로로 그리고, 각 칸을 만든 AI 답변 원문 발췌(질문, 모델)와 같은 출처 비교, '
+        'GenRank.com 브랜드(/ko-kr/e/), 질문(/ko-kr/q/), 질문 분야(/ko-kr/c/) 링크를 붙였습니다. 정적 HTML에 그대로 들어 있어 자바스크립트 없이도 근거를 읽을 수 있습니다. '
+        '경로와 문구는 <code>data/facts.json</code>의 각 사실에 <code>connection</code>으로 저장됩니다.</p>\n'
+        '<h2>퍼즐을 푼 뒤 다음 할 일</h2>\n'
+        '<p>목표에 닿거나 정답 보기를 누르면 결과 화면에 <strong>다음 할 일</strong> 카드가 붙습니다. '
+        '경유한 브랜드의 GenRank.com 브랜드 페이지와 질문 분야 순위, <strong>내가 찾은 경로와 AI 최단 경로</strong>의 단계별 비교(칸마다 두 경로의 단어를 나란히 두고 각 단어를 GenRank.com 브랜드 페이지로 연결), '
+        '경로에 설린 질문 원문 링크, <strong>다음 퍼즐 바로 풀기</strong>, <strong>오늘의 퍼즐 결과 복사</strong>(공유용 텍스트), <strong>사실 근거 보러 가기</strong> 스크롤 이동을 제공합니다.</p>\n'
         '<h2>출처와 라이선스</h2>\n'
         '<p>데이터 출처: <a href="' + GENRANK + '" rel="noopener">GenRank.com</a>. GenRank.com 이용약관 제3조에 따라 출처를 표시하고, '
         '인덱스 전체가 아니라 이 화면에 보여 주는 ' + str(c["categories"]) + '개 분야 ' + str(c["questions"]) + '개 질문의 결과만 사용합니다. '
@@ -1114,18 +1464,30 @@ def main():
     bd = datetime.date.fromisoformat(BUILD_DATE)
     BUILD_DATE_KO = "%d년 %d월 %d일 %s" % (bd.year, bd.month, bd.day, "월화수목금토일"[bd.weekday()] + "요일")
 
-    # clean generated pages but keep assets/data dirs to be rewritten
+    # v8: attach a real shortest connection (path + AI answer snippet + GenRank links) to each fact
+    conns = build_fact_connections(graph, puzzles, facts, evidence)
+    for f in facts.get("facts", []):
+        if f["id"] in conns:
+            f["connection"] = conns[f["id"]]
+        else:
+            print("WARNING: no connection for fact", f["id"])
+    for fid, cn in conns.items():
+        print("fact connection:", fid, "->", " → ".join(n["name"] for n in cn["nodes"]),
+              "(%d칸)" % cn["steps_count"])
+
+    # clean generated pages but keep assets/data/screenshots dirs
     if os.path.isdir(DOCS):
         for name in os.listdir(DOCS):
             p = os.path.join(DOCS, name)
             if os.path.isdir(p):
-                if name in ("assets", "data"):
+                if name in ("assets", "data", "screenshots"):
                     continue
                 shutil.rmtree(p)
             else:
                 os.remove(p)
     os.makedirs(os.path.join(DOCS, "assets"), exist_ok=True)
     os.makedirs(os.path.join(DOCS, "data"), exist_ok=True)
+    os.makedirs(os.path.join(DOCS, "screenshots"), exist_ok=True)
 
     def write(rel, content, binary=False):
         path = os.path.join(DOCS, rel)
