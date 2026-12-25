@@ -1,28 +1,88 @@
 # AI 꼬리물기
 
-출발 단어에서 목표 단어까지, AI 6곳 답변에서 실제로 연결된 이웃만 보고 누르며 최소 칸수로 이어 가는 위키백과 게임식 길찾기 퍼즐입니다.
-내 브랜드가 AI 답변에서 어떤 말과 묶이는지 궁금할 때 매일 한 판씩 따라가 볼 수 있게, 홈 맨 위 한 줄 바에 **오늘의 퍼즐**(날짜 기준 18개 중 하나가 매일 00:00 KST에 바뀜)과 **푼 퍼즐 수 / 연속 도전 일수**를 두었고, 홈 스크롤 아래에는 **데이터에서 찾은 최단 연결 6가지**(실제 경로, AI 답변 원문 발췌, GenRank.com 원문 링크)를 정적 HTML로 펼쳐 두었습니다.
-데이터는 [GenRank.com](https://www.genrank.com/ko-kr) API v2의 2026-52주(2026-12-20 측정) 스냅샷을 쓰며, 저장소의 **`scripts/fetch_genrank.py`** 가 GenRank.com API v2(`https://www.genrank.com/api/v2`)를 직접 호출해 매주 스냅샷을 갱신합니다.
+**주간 마케팅 회의 10분 전, 브랜드 담당자가 AI 답변에서 자기 브랜드가 어떤 경쟁·연관 브랜드와 함께 묶이는지 3분 안에 확인하고 한 판으로 검증하는 퍼즐입니다.** 출발 단어에서 목표 단어까지, AI 6곳 답변에서 실제로 연결된 이웃만 보고 누르며 최소 칸수로 이어 가는 길찾기 퍼즐이고, 홈 첫 화면 위쪽의 **내 브랜드 경로 확인하기**에서 내 브랜드를 출발에, 비교할 브랜드를 도착에 넣으면 이번 주 데이터에서 실제로 이어진 최단 경로를 한 판으로 바로 열어 줍니다. 홈 맨 위 한 줄 바에는 **오늘의 퍼즐**(날짜 기준 18개 중 하나가 매일 바뀜)과 **푼 퍼즐 수 / 연속 도전 일수**가 있고, 스크롤 아래에는 **데이터에서 찾은 최단 연결 6가지**, **분야별로 보기 45곳**, **브랜드별로 보기 2,681곳**이 정적 HTML로 있습니다.
 
 - 배포 주소: https://yjspheal.github.io/ai-chain-puzzle/
 - 저장소: https://github.com/yjspheal/ai-chain-puzzle
-- 첫 화면(대표 퍼즐 p01 하나은행 → DB손해보험)은 출발/목표 단어, GenRank.com 원문 링크(브랜드, 질문 분야 순위, 질문), 선택지 8칸이 **정적 HTML에 바로 들어 있어** 자바스크립트를 불러오기 전에도 화면과 검색엔진이 내용을 읽습니다.
-- 퍼즐을 풀면 결과 화면의 **다음 할 일**에서 경유한 브랜드의 GenRank.com 페이지와 분야 순위, **내가 찾은 경로와 AI 최단 경로의 단계별 비교**(칸마다 단어를 GenRank.com 브랜드 페이지로 링크), 경로의 질문 원문 링크, **다음 퍼즐 바로 풀기**, **오늘의 퍼즐 결과 복사**, **사실 근거 보러 가기** 스크롤 이동을 바로 쓸 수 있습니다.
+- 데이터: [GenRank.com](https://www.genrank.com/ko-kr) API v2, 2026-52주(2026-12-20) 스냅샷. 저장소의 **`scripts/fetch_genrank.py`** 가 `https://www.genrank.com/api/v2` 를 직접 호출합니다.
 
-## 화면 (실제 저장소 `docs/screenshots/`)
+## 바로 실행하기
+
+```bash
+# 0) 준비: Python 3.10+, pillow(og-image용), playwright(verify_site.py용)
+# 1) GenRank API 키 (저장소에 저장하지 않습니다)
+export GENRANK_API_KEY="발급받은_키"
+
+# 2) GenRank.com API v2 호출 + 그래프 + 정적 페이지 생성 한 번에
+python3 scripts/fetch_genrank.py refresh
+#    수집만 하려면: python3 scripts/fetch_genrank.py snapshot
+#    이번 주 측정 상태만 보려면: python3 scripts/fetch_genrank.py runs
+
+# 3) 정적 사이트 로컬 서버 (수집 없이도 실행 가능)
+python3 -m http.server 8765 --directory docs
+# http://127.0.0.1:8765/
+```
+
+## 호출하는 GenRank API v2 경로 (5개 GET)
+
+| 경로 (base `https://www.genrank.com/api/v2`, `Authorization: Bearer <GENRANK_API_KEY>`) | 용도 | 저장 |
+| --- | --- | --- |
+| `GET /runs?language=ko&weeks=2` | 측정 주가 completed인지 확인 | `raw/runs.json` |
+| `GET /categories?language=ko&limit=1000` | 분야 45개 key와 이름 | `raw/categories.json` |
+| `GET /categories/{key}/questions?language=ko&limit=200` | 분야별 질문 목록 (45개 분야) | `raw/questions_{key}.json` |
+| `GET /categories/{key}/rankings?language=ko&limit=20` | 분야별 상위 20위 | `raw/rankings_{key}.json` |
+| `GET /questions/results?language=ko&slugs=...` | 질문별 AI 6곳 답변 원문, 엔티티, 인용 출처 (50문항씩 3회) | `raw/results_*.json` -> `data/graph.json`, `data/evidence.json` |
+
+## 빈 결과와 실패 처리
+
+| 상황 | 동작 |
+| --- | --- |
+| 수집 실패 (`fetch_genrank.py`) | 429는 `Retry-After`만큼 기다려 3회까지, 500/503도 3회까지 재시도. 401/403/404/410, 30초 타임아웃, 빈 응답, 비JSON은 이유를 stderr에 적고 종료. 모든 호출이 성공한 뒤에만 임시 폴더를 `os.replace`로 원자적으로 바꾸고, 실패하면 이전 `data/`, `docs/`를 그대로 둡니다 |
+| 로딩 실패 (화면) | "퍼즐 데이터를 불러오지 못했습니다" + 이유(시간 초과 / HTTP 상태 / JSON 오류 / 네트워크) + **다시 불러오기** 버튼 (누르면 다시 요청) |
+| 응답 지연 (화면) | 7초가 넘으면 "응답이 평소보다 늦어지고 있습니다" 안내와 다시 시도, 15초 타임아웃이면 오류 화면 |
+| 빈 결과 (화면) | 그래프가 비면 "이번 주 데이터가 비어 있습니다", 퍼즐이 비면 "이번 주에는 열 수 있는 퍼즐이 없습니다" + **다시 불러오기** 버튼 |
+| 빈 검색 (직접 경로) | "찾지 못했습니다. 분야를 전체 분야로 바꾸거나 다른 이름을 넣어 보세요." 안내를 목록 자리에 표시 |
+| 근거 로딩 실패 | 결과 화면에 **근거 다시 불러오기** 버튼 |
+
+## 화면 (v9 실제 저장소 `docs/screenshots/`)
 
 <p>
-  <img src="docs/screenshots/mobile_home.png" alt="모바일 홈 첫 화면: 오늘의 퍼즐 한 줄 바, 대표 퍼즐 보드, 선택지 8칸 (390x844)" width="270">
-  <img src="docs/screenshots/mobile_connections.png" alt="모바일 데이터에서 찾은 최단 연결 6가지: 경로와 AI 답변 발췌 (390x844)" width="270">
-  <img src="docs/screenshots/mobile_result_next_actions.png" alt="모바일 퍼즐 완료 뒤 다음 할 일: 단계별 경로 비교와 다음 퍼즐 (390x844)" width="270">
+  <img src="docs/screenshots/mobile_home.png" alt="모바일 홈 첫 화면: 내 브랜드 경로 확인하기 버튼, 오늘의 퍼즐 바, 대표 퍼즐 보드 (390x844)" width="270">
+  <img src="docs/screenshots/mobile_custom_path.png" alt="모바일 내 브랜드 경로 확인하기: 출발/도착 브랜드 입력, 분야 선택, 추천 목록 (390x844)" width="270">
+  <img src="docs/screenshots/mobile_brand_page.png" alt="모바일 브랜드 페이지: 하나은행의 AI 답변 이웃과 같은 분야 브랜드 (390x844)" width="270">
+</p>
+<p>
+  <img src="docs/screenshots/mobile_result_next_actions.png" alt="모바일 결과 화면 다음 할 일: 출발 브랜드 페이지, 다른 도착 브랜드 버튼, 단계별 경로 비교 (390x844)" width="270">
+  <img src="docs/screenshots/mobile_error_state.png" alt="모바일 오류 화면: 퍼즐 데이터를 불러오지 못했습니다와 다시 불러오기 버튼 (390x844)" width="270">
+  <img src="docs/screenshots/mobile_empty_state.png" alt="모바일 빈 결과 화면: 이번 주 데이터가 비어 있습니다와 다시 불러오기 버튼 (390x844)" width="270">
 </p>
 
-<img src="docs/screenshots/desktop_home.png" alt="데스크톱 홈 첫 화면 (1280x800)" width="820">
+<img src="docs/screenshots/desktop_home.png" alt="데스크톱 홈 첫 화면: 내 브랜드 경로 확인하기 버튼, 오늘의 퍼즐, 대표 퍼즐 보드 (1280x800)" width="820">
 
 <p>
+  <img src="docs/screenshots/desktop_custom_path.png" alt="데스크톱 내 브랜드 경로 확인하기: 출발 하나은행, 도착 DB손해보험을 고른 모습 (1280x800)" width="400">
+  <img src="docs/screenshots/desktop_brand_page.png" alt="데스크톱 브랜드 페이지: 하나은행의 AI 답변 이웃, 같은 분야 브랜드, 퍼즐 (1280x800)" width="400">
+</p>
+<p>
+  <img src="docs/screenshots/desktop_result_next_actions.png" alt="데스크톱 결과 화면 다음 할 일: 브랜드 페이지 링크, 다른 도착 브랜드로 이어 풀기, 단계별 경로 비교 (1280x800)" width="400">
+  <img src="docs/screenshots/desktop_error_state.png" alt="데스크톱 오류 화면: 퍼즐 데이터를 불러오지 못했습니다와 다시 불러오기 버튼 (1280x800)" width="400">
+</p>
+
+<p>
+  <img src="docs/screenshots/desktop_empty_state.png" alt="데스크톱 빈 결과 화면 (1280x800)" width="400">
   <img src="docs/screenshots/desktop_connections.png" alt="데스크톱 데이터에서 찾은 최단 연결 6가지 (1280x800)" width="400">
-  <img src="docs/screenshots/desktop_result_next_actions.png" alt="데스크톱 퍼즐 완료 뒤 다음 할 일과 단계별 비교 (1280x800)" width="400">
 </p>
+<p>
+  <img src="docs/screenshots/mobile_connections.png" alt="모바일 데이터에서 찾은 최단 연결 6가지: 경로와 AI 답변 발췌 (390x844)" width="270">
+</p>
+
+## v9에서 바뀐 점
+
+1. **사용자와 여는 순간을 정했습니다.** 주간 마케팅 회의 10분 전, 브랜드 담당자가 AI 답변에서 자기 브랜드가 어떤 경쟁·연관 브랜드와 함께 묶이는지 3분 안에 확인하고 한 판으로 검증하는 장면입니다. 홈 첫 화면 인트로, 메타 설명, 소개 페이지, 이 README 첫 문단이 같은 장면을 씁니다. 홈 첫 화면 위쪽에는 **내 브랜드 경로 확인하기** 버튼을 두어 설명을 읽지 않아도 바로 시작할 수 있습니다.
+2. **직접 경로 만들기(커스텀 퍼즐)를 넣었습니다.** 홈의 `내 브랜드 경로 확인하기` 영역과 전용 페이지 `/custom/` 에서 출발 브랜드와 도착 브랜드를 검색해 고르거나 분야로 좁히면, 이번 주 그래프에서 BFS 최단 경로를 계산해 바로 한 판을 엽니다. 두 브랜드가 이어지지 않으면 가장 가까운 허브 브랜드와 대안 경로 버튼(예: 하나은행 → 전북은행 2칸 풀기, 필립스 → 로보락 2칸 풀기)을 보여 줍니다.
+3. **브랜드별 정적 페이지 2,681개 (`/brand/{slug}/`)와 분야별 정적 페이지 45개 (`/category/{key}/`)** 를 실제 데이터로 전부 생성합니다. 브랜드 페이지에는 AI 답변에 함께 언급된 이웃과 관계 배지, 질문 링크, 같은 분야 브랜드, 바로 풀 수 있는 퍼즐, GenRank.com 브랜드/질문 분야 링크가 있고, 분야 페이지에는 이 분야 브랜드 전체, 질문, 자주 이어진 연결, 이 분야 퍼즐이 있습니다. 모든 페이지에 고유한 `<title>`, `<meta name="description">`, `og:title`, `og:description`, `og:image`, `canonical`, JSON-LD를 넣고 `sitemap.xml`에 전부 수록합니다. 홈과 퍼즐 페이지에서도 브랜드/분야 페이지로 내부 링크가 이어집니다.
+4. **결과 화면의 다음 할 일을 강화했습니다.** 출발 브랜드의 브랜드 페이지(`/brand/{slug}/`)로 가는 버튼, **같은 출발에서 다른 도착 브랜드로 이어 풀기** 원클릭 버튼, 경유한 브랜드별 브랜드 페이지 링크, 내가 찾은 경로 vs AI 최단 경로 비교표, 결과 공유 복사, GenRank.com 원문 링크를 함께 둡니다.
+5. **안정성을 화면에서 증명합니다.** 빈 검색, 빈 그래프, 빈 퍼즐 목록, 스냅샷 로딩 실패마다 화면에 안내 문구와 **다시 불러오기** 버튼이 나오고, 다시 불러오기가 실제로 데이터를 다시 요청해 복구합니다. 검증 스크립트가 요청을 가로채 이 화면들을 스크린샷으로 남깁니다.
 
 ## 노는 법
 
@@ -75,6 +135,10 @@ p01의 각 단계는 `data/puzzles.json`과 `data/evidence.json`에 근거(질�
 | `/puzzles/` | 퍼즐 목록 |
 | `/puzzles/{id}/` | 퍼즐별 고유 페이지 (18개). 첫 HTML에 그 퍼즐의 출발/도착 단어, GenRank 직링크, 선택지 8칸, `퍼즐을 풀면` 안내, 노는 법 |
 | `/facts/` | 데이터에서 찾은 사실 6개를 최단 연결 카드(경로, AI 답변 발췌, 같은 출처 비교, 실측 수치, GenRank 브랜드/질문/분야 링크)로 보여 주는 페이지 |
+| `/custom/` | 내 브랜드 경로 확인하기 전용 페이지: 출발/도착 브랜드 검색, 분야 필터, 도달 불가 시 허브/대안 경로 안내 |
+| `/brand/{slug}/` | 브랜드별 정적 페이지 2,681개. AI 답변 이웃, 같은 분야 브랜드, 퍼즐, GenRank 링크, custom 링크 |
+| `/category/{key}/` | 분야별 정적 페이지 45개. 분야 브랜드 전체, 질문, 자주 이어진 연결, 분야 퍼즐 |
+| `/brands/`, `/categories/` | 브랜드 2,681개와 분야 45개를 한데 모은 목록 페이지 |
 | `/about/` | 규칙, 데이터 구조, API 경로, 노이즈 필터, 한계, 라이선스 |
 | `/og-image.png` | 1200x630 공유 그림. `scripts/build_site.py`가 Pillow로 직접 그림 |
 | `/robots.txt`, `/sitemap.xml` | 검색 노출용. `noindex` 없음, 모든 페이지 첫 HTML에 본문 텍스트 포함 |
@@ -170,7 +234,7 @@ python3 -m http.server 8765 --directory docs
 | 그래프, 퍼즐 데이터가 비었을 때 (빈 결과) | "이번 주 데이터가 비어 있습니다" / "이번 주에는 열 수 있는 퍼즐이 없습니다" + "다시 불러오기" 버튼 |
 | 근거 파일 로딩 실패 | 결과 화면에 "근거 다시 불러오기" 버튼 |
 | 없는 퍼즐 번호 (`?p=`, 주소) | "요청한 퍼즐을 찾을 수 없습니다" + 오늘의 퍼즐/목록 링크 |
-| 자유 모드에서 이어지지 않는 두 단어 | "이 두 단어는 이번 주 데이터에서 이어지지 않습니다" |
+| 직접 경로에서 이어지지 않는 두 브랜드 | "이번 주 데이터에서 이어지지 않습니다" + 가장 가까운 허브 브랜드와 대안 경로 버튼 |
 | 수집 스크립트 (`fetch_genrank.py`) 오류 | 429는 Retry-After만큼 기다려 3회까지 재시도, 500/503도 3회 재시도, 401/403/404/410, 30초 타임아웃, 빈 응답, 비JSON은 이유를 stderr에 적고 종료. 파일은 임시 파일 -> `os.replace`로 원자적으로 쓰고, 모든 호출이 성공한 뒤에만 `raw/`를 바꿈 |
 
 ## 디자인 결정
@@ -188,14 +252,15 @@ python3 -m http.server 8765 --directory docs
 - 2026-12-23 7차 개편(v7): (1) `scripts/fetch_genrank.py`와 `.github/workflows/refresh.yml`을 추가해 저장소에서 GenRank.com API v2를 직접 호출하는 코드와 주간 자동 갱신을 분명히 했습니다. (2) 첫 HTML에 p01의 출발과 목표 단어, GenRank.com 원문 링크(브랜드, 질문 분야 순위, 질문), 선택지 8칸을 정적으로 넣었습니다(`scripts/build_site.py`의 `static_board_for`가 `app.js`와 같은 결정적 규칙을 계산). 홈 첫 화면은 날짜와 무관하게 p01로 고정해 정적 HTML과 브라우저 화면이 항상 같습니다. (3) 퍼즐 헤더 아래에 출발과 목표의 GenRank.com 개별 페이지 직링크와 측정 주를 바로 보여 주는 원문 줄(`src-strip`)을 두었습니다. (4) 결과 카드와 게임 오버 카드에 `다음 할 일`(경유한 브랜드 GenRank 브랜드, 분야 순위 링크, `내가 찾은 경로 vs AI 최단 경로` 비교, 경로의 질문 원문 링크, 결과 공유하기)을 넣었습니다. (5) 첫 화면 부제, 갱신 안내 한 줄, 7초 느림 안내와 15초 타임아웃 오류 이유, 다시 시도 버튼을 추가했습니다.
 - 2026-12-24 8차 개편(v8): (1) 홈 맨 위 한 줄 바에 **오늘의 퍼즐**(날짜 시드로 18개 중 하나가 매일 00:00 KST에 바뀜)과 `localStorage` 기반 **푼 퍼즐 수 / 연속 도전 일수**를 넣었습니다. 홈 첫 화면 문구를 "내 브랜드가 AI 답변에서 어떤 말과 묶이는지, 매일 한 판씩 따라가 보세요"로 바꿨습니다. (2) 홈과 `/facts/`에 **데이터에서 찾은 최단 연결 6가지**(출발→경유→도착 경로, AI 답변 원문 발췌 `<mark>` 강조, 같은 출처 비교, GenRank 브랜드/질문/질문 분야 링크)를 정적 HTML로 펼쳤습니다. (3) 결과의 `다음 할 일`에 **단계별 경로 비교**(1칸씩 `내 경로` vs `AI 최단`, 단어마다 GenRank 브랜드 링크), **다음 퍼즐 바로 풀기**, **오늘의 퍼즐 결과 복사**, **사실 근거 보러 가기**를 추가했습니다. (4) 정적 HTML에 `퍼즐을 풀면` 안내를 넣어 JS 없이도 핵심 기능 흐름을 읽을 수 있게 했고, `docs/screenshots/`에 모바일·PC 화면을 커밋했습니다. (5) Häagen-Dazs의 한국어 표기(하겐다즈) 별칭을 스니펫 추출에만 보태 연결 카드에 AI 답변 원문 발췌가 보이게 했습니다.
 
+- 2026-12-25 9차 개편(v9): (1) 구체 사용자와 여는 순간(주간 마케팅 회의 10분 전 브랜드 담당자)을 홈 인트로, 메타, 소개, README에 통일하고 홈 첫 화면 위쪽에 **내 브랜드 경로 확인하기** 진입 버튼을 넣었습니다. (2) 직접 경로 만들기(커스텀 퍼즐)를 홈과 `/custom/` 전용 페이지에 넣었습니다. 출발/도착 브랜드 검색, 분야 필터, 즉시 플레이, 이어지지 않을 때 가장 가까운 허브 브랜드와 대안 경로 버튼을 안내합니다. (3) 브랜드 페이지 2,681개와 분야 페이지 45개, `/brands/`, `/categories/`를 정적 생성하고 각 페이지에 고유 title/description/OG/canonical/JSON-LD와 sitemap 수록을 넣었습니다. (4) 결과 화면 다음 할 일에 출발 브랜드 페이지 링크, 같은 출발에서 다른 도착 브랜드로 이어 풀기 버튼, 브랜드별 페이지 링크를 추가했습니다. (5) 로딩 실패/빈 그래프/빈 퍼즐/빈 검색 안내와 **다시 불러오기** 복구 동작을 넣고 요청 가로채기로 검증했습니다.
 ## 검증
 
 ```bash
 # 로컬: docs/ 를 8765 포트로 띄운 뒤
-python3 scripts/verify_site.py http://127.0.0.1:8765/ downloads/ai_chain_puzzle_v8/verify_local
+python3 scripts/verify_site.py http://127.0.0.1:8765/ downloads/ai_chain_puzzle_v9/verify_local
 
 # 배포 URL
-python3 scripts/verify_site.py https://yjspheal.github.io/ai-chain-puzzle/ downloads/ai_chain_puzzle_v8/verify_live
+python3 scripts/verify_site.py https://yjspheal.github.io/ai-chain-puzzle/ downloads/ai_chain_puzzle_v9/verify_live
 ```
 
 `scripts/verify_site.py`는 Playwright(Chromium)로 다음을 확인합니다.
@@ -220,6 +285,12 @@ python3 scripts/verify_site.py https://yjspheal.github.io/ai-chain-puzzle/ downl
 - 생성된 HTML/JS/CSS와 화면 UI 문구에 가운데 점(`, `) 없음 (GenRank 원문 인용 제외)
 - 화면 UI 문구와 생성된 HTML/JS/CSS에 `업종` 없음, 관계 배지가 `AI 답변에 함께 언급` / `같은 출처 사이트 인용 (도메인)` 규칙과 일치
 - 퍼즐 페이지, 자유 모드(단어 검색과 시작), 사실/소개/목록 페이지 확인
+- v9 정적 페이지: 브랜드 페이지 2,681개/분야 페이지 45개 생성 수 일치, 모든 페이지의 title/description/OG/canonical/JSON-LD와 링크 확인, 대표 페이지 HTTP 200, sitemap에 전 브랜드/분야 URL 수록
+- v9 직접 경로: 홈 CTA 첫 화면 노출과 입력란 포커스 이동, 빈 검색 안내, 분야 필터 추천, 도달 가능 쌍 즉시 플레이, 도달 불가 쌍의 허브/대안 경로 버튼과 클릭 후 보드 열림, `/custom/?from=`, `/custom/?from=&to=` 로딩
+- v9 결과 다음 할 일: 출발 브랜드 페이지 링크(`/brand/{slug}/`), 경유 브랜드별 브랜드 페이지 링크, 다른 도착 브랜드로 이어 풀기 클릭 시 같은 출발의 새 보드 열림, 단계별 비교/공유/GenRank 링크 유지
+- v9 브랜드/분야 페이지 UI: 이웃 브랜드 링크 이동, GenRank `/e/` `/c/` `/q/` 링크, custom 링크 미리 채우기, 가로 넘침 0, 가운데 점/`업종` 0
+- v9 오류/빈 결과: 그래프 요청 실패 시 오류 안내와 다시 불러오기 복구, 빈 그래프/빈 퍼즐 안내와 다시 불러오기 버튼, 데스크톱과 모바일 스크린샷
+- v9 README 상단(첫 6,000자)에 실행 명령, API v2 5개 경로, 오류/빈 결과 요약, 사용자 장면이 들어 있는지
 
 ## 보안 원칙
 

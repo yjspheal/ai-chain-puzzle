@@ -26,6 +26,16 @@
     });
   }
   function norm(s) { return String(s || '').toLowerCase().replace(/\s+/g, ''); }
+  function hasBatchim(name) {
+    var s = String(name || '').trim().slice(-1);
+    if (!s) return false;
+    var c = s.charCodeAt(0);
+    if (c >= 0xAC00 && c <= 0xD7A3) return (c - 0xAC00) % 28 !== 0;
+    if (/[0-9]/.test(s)) return [0, 1, 3, 6, 7, 8].indexOf(parseInt(s, 10)) !== -1;
+    if (/[a-zA-Z]/.test(s)) return 'bcdfgklmnpqrstxz'.indexOf(s.toLowerCase()) !== -1;
+    return false;
+  }
+  function josa(name, withB, withoutB) { return String(name) + (hasBatchim(name) ? withB : withoutB); }
 
   // KST date helpers
   function kstNow() { return new Date(Date.now() + 9 * 3600 * 1000); }
@@ -65,11 +75,11 @@
     });
   }
   function fetchErrorText(err) {
-    if (!err) return '네트워크 연결을 확인하고 다시 시도해 주세요.';
+    if (!err) return '네트워크 연결을 확인하고 다시 불러와 주세요.';
     if (err.kind === 'timeout') return '응답이 15초 안에 오지 않았습니다. 네트워크가 느리거나 잠시 끊긴 것 같습니다.';
-    if (err.kind === 'http') return '서버가 HTTP ' + err.status + ' 오류를 돌려줬습니다. 잠시 후 다시 시도해 주세요.';
-    if (err.kind === 'json') return '받은 데이터를 읽지 못했습니다. 잠시 후 다시 시도해 주세요.';
-    return '네트워크 연결을 확인하고 다시 시도해 주세요.';
+    if (err.kind === 'http') return '서버가 HTTP ' + err.status + ' 오류를 돌려줬습니다. 잠시 후 다시 불러와 주세요.';
+    if (err.kind === 'json') return '받은 데이터를 읽지 못했습니다. 잠시 후 다시 불러와 주세요.';
+    return '네트워크 연결을 확인하고 다시 불러와 주세요.';
   }
 
   var CORE = null;     // { graph, puzzles }
@@ -77,7 +87,7 @@
   var EVID = null;     // evidence
   var EVID_ERROR = false;
   var S = null;        // current game session
-  var FREE = { from: null, to: null };
+  var FREE = { from: null, to: null, catKey: '' };
 
   function loadCore() {
     if (CORE) return Promise.resolve(CORE);
@@ -359,8 +369,8 @@
       if (eb) eb.textContent = '퍼즐 ' + P.id;
       if (dt) dt.textContent = '';
     } else if (mode === 'free' && P) {
-      if (eb) eb.textContent = '자유 모드';
-      if (dt) dt.textContent = '직접 고른 두 단어';
+      if (eb) eb.textContent = '직접 경로';
+      if (dt) dt.textContent = '직접 고른 두 브랜드';
     }
   }
 
@@ -372,16 +382,16 @@
       '<button type="button" class="btn btn-sm" data-action="retry">다시 시도</button></div></div>';
   }
   function errorHTML(msg) {
-    return '<div class="game-error" role="alert"><h2>퍼즐 데이터를 불러오지 못했습니다</h2><p>' + esc(msg || '네트워크 연결을 확인하고 다시 시도해 주세요.') + '</p>' +
-      '<p class="err-detail">이전에 받아 둔 화면은 그대로 있고, 다시 시도하면 이번 주 데이터를 새로 받습니다.</p>' +
-      '<p><button type="button" class="btn btn-primary" data-action="retry">다시 시도</button></p></div>';
+    return '<div class="game-error" role="alert"><h2>퍼즐 데이터를 불러오지 못했습니다</h2><p>' + esc(msg || '네트워크 연결을 확인하고 다시 불러와 주세요.') + '</p>' +
+      '<p class="err-detail">이번 주 스냅샷을 불러오지 못했습니다. 다시 불러오기를 누르면 데이터를 새로 요청합니다.</p>' +
+      '<p><button type="button" class="btn btn-primary" data-action="retry">다시 불러오기</button></p></div>';
   }
   function emptyHTML(kind) {
     if (kind === 'graph') {
       return '<div class="game-empty"><h2>이번 주 데이터가 비어 있습니다</h2><p>측정 주가 바뀌는 중일 수 있습니다. 잠시 후 다시 불러와 주세요.</p>' +
         '<p><button type="button" class="btn btn-primary" data-action="retry">다시 불러오기</button></p></div>';
     }
-    return '<div class="game-empty"><h2>이번 주에는 열 수 있는 퍼즐이 없습니다</h2><p>측정 주가 바뀌는 중일 수 있습니다. 잠시 후 다시 불러와 주세요.</p>' +
+    return '<div class="game-empty"><h2>이번 주에는 열 수 있는 퍼즐이 없습니다</h2><p>측정 주가 바뀌는 중일 수 있습니다. 잠시 후 다시 불러오거나, 직접 경로에서 두 브랜드를 골라 보세요.</p>' +
       '<p><button type="button" class="btn btn-primary" data-action="retry">다시 불러오기</button></p></div>';
   }
 
@@ -834,7 +844,7 @@
   function shareUrl() {
     var P = S.P;
     if (P.free) {
-      return SITE + '?from=' + encodeURIComponent(P.start_slug) + '&to=' + encodeURIComponent(P.end_slug);
+      return SITE + 'custom/index.html?from=' + encodeURIComponent(P.start_slug) + '&to=' + encodeURIComponent(P.end_slug);
     }
     return SITE + 'puzzles/' + P.id + '/';
   }
@@ -847,7 +857,7 @@
     var usePath = S.status === 'won' ? S.path : (P.path || S.path);
     var names = usePath.map(function (i) { return M.nodes[i].name; }).join(' → ');
     var steps = usePath.length - 1;
-    var head = P.free ? 'AI 꼬리물기 / 자유 모드' : 'AI 꼬리물기 #' + puzzleNumber(P);
+    var head = P.free ? 'AI 꼬리물기 / 직접 경로' : 'AI 꼬리물기 #' + puzzleNumber(P);
     return head + ' / ' + P.start_name + '→' + P.end_name + ' ' + steps + '/' + P.steps + '칸\n' + names + '\n' + shareUrl();
   }
 
@@ -923,11 +933,23 @@
     var nodeOrder = [], seenN = {};
     function addNode(i) { if (!seenN[i]) { seenN[i] = true; nodeOrder.push(i); } }
     myPath.forEach(addNode); opt.forEach(addNode);
+    var startNode = M.nodes[P.start];
+    var startBrandHref = BASE + 'brand/' + encodeURIComponent(startNode.slug || startNode.name) + '/';
     var brandItems = nodeOrder.map(function (i) {
       var n = M.nodes[i];
       return '<li class="na-brand-item"><a class="na-brand" href="' + esc(eUrl(n)) + '" target="_blank" rel="noopener" title="GenRank.com 브랜드 페이지">' + esc(n.name) + '</a>' +
-        '<a class="na-cat" href="' + esc(catUrl(n.cat)) + '" target="_blank" rel="noopener" title="GenRank.com 질문 분야 순위">' + esc(shortCat(n.cat)) + ' 순위</a></li>';
+        '<a class="na-cat" href="' + esc(catUrl(n.cat)) + '" target="_blank" rel="noopener" title="GenRank.com 질문 분야 순위">' + esc(shortCat(n.cat)) + ' 순위</a>' +
+        '<a class="na-brand-page" href="' + esc(BASE + 'brand/' + encodeURIComponent(n.slug || n.name) + '/') + '" title="이 사이트 브랜드 페이지">브랜드 페이지</a></li>';
     }).join('');
+    var altCards = altGoals(P.start, P.end, 2);
+    var altHTML = '<div class="na-block" id="na-alt-block"><p class="na-k">같은 출발에서 다른 도착 브랜드로 이어 풀기</p>' +
+      '<div class="na-alt-goals">' +
+      '<a class="btn btn-sm na-start-page" id="na-start-brand-page" href="' + esc(startBrandHref) + '">출발 ' + esc(P.start_name) + ' 브랜드 페이지</a>' +
+      altCards.map(function (c) {
+        return '<button type="button" class="btn btn-sm na-alt-btn" data-action="alt-goal" data-start="' + P.start + '" data-node="' + c.node + '">' +
+          esc(M.nodes[c.node].name) + '까지 ' + c.dist + '칸 풀기</button>';
+      }).join('') +
+      '</div></div>';
     var qSeen = {}, qs = [];
     function collect(path) {
       edgeQuestions(path).forEach(function (q) { if (!qSeen[q.url]) { qSeen[q.url] = true; qs.push(q); } });
@@ -942,8 +964,9 @@
     return '<section class="next-actions" id="next-actions" aria-labelledby="next-actions-title">' +
       '<div class="na-head"><h3 class="na-title" id="next-actions-title">다음 할 일</h3>' +
       '<button type="button" class="btn btn-sm na-share-btn" data-action="copy-result">' + (P.free ? '결과 복사 (공유)' : '오늘의 퍼즐 결과 복사') + '</button></div>' +
-      '<div class="na-block"><p class="na-k">경유한 브랜드, GenRank.com에서 비교하기</p>' +
+      '<div class="na-block"><p class="na-k">경유한 브랜드, GenRank.com과 브랜드 페이지에서 비교하기</p>' +
       '<ul class="na-brands">' + brandItems + '</ul></div>' +
+      altHTML +
       '<div class="na-block"><p class="na-k">내가 찾은 경로 vs AI 최단 경로</p>' + pathCompareHTML(P, myPath, opt, stateLabel) +
       '<p class="na-sub">단계별 비교 (단어를 누르면 GenRank.com 브랜드 페이지)</p>' + stepCompareHTML(myPath, opt) +
       (qItems ? '<p class="na-sub">경로의 각 질문 원문 열기</p><ul class="na-questions">' + qItems + '</ul>' : '') +
@@ -1126,46 +1149,143 @@
     setTimeout(function () { btn.textContent = old; }, 1600);
   }
 
-  // ---------- free mode ----------
+  // ---------- free mode / custom path (내 브랜드 경로 확인하기) ----------
+  function catIdxByKey(key) {
+    for (var i = 0; i < M.cats.length; i++) if (M.cats[i][0] === key) return i;
+    return -1;
+  }
+  function resolveSlug(s) {
+    for (var i = 0; i < M.nodes.length; i++) {
+      if (M.nodes[i].slug === s || M.nodes[i].name === s) return i;
+    }
+    return -1;
+  }
+  function nodeInFreeCat(i) {
+    if (!FREE.catKey) return true;
+    var ci = catIdxByKey(FREE.catKey);
+    if (ci < 0) return true;
+    return (M.nodes[i].cats || []).indexOf(ci) !== -1;
+  }
+  function customBuilderHTML() {
+    var cats = (M && M.cats) ? M.cats : [];
+    var opts = '<option value="">전체 분야 (' + cats.length + '개)</option>' + cats.map(function (c) {
+      return '<option value="' + esc(c[0]) + '">' + esc(c[1]) + '</option>';
+    }).join('');
+    return '<div class="cp-form" id="cp-form" role="group" aria-label="출발 브랜드와 도착 브랜드 고르기">' +
+      '<div class="free-fields">' +
+      '<div class="fp-field"><label for="fp-from">출발 브랜드</label><input id="fp-from" type="text" autocomplete="off" placeholder="예: 하나은행" aria-describedby="fp-msg"><div class="fp-suggest" id="fp-from-list" hidden></div></div>' +
+      '<div class="fp-field"><label for="fp-to">도착 브랜드</label><input id="fp-to" type="text" autocomplete="off" placeholder="예: DB손해보험" aria-describedby="fp-msg"><div class="fp-suggest" id="fp-to-list" hidden></div></div>' +
+      '<button type="button" class="btn btn-primary" id="fp-go" data-action="fp-start">경로 확인하고 한 판 풀기</button>' +
+      '</div>' +
+      '<div class="cp-filters">' +
+      '<div class="cp-cat-field"><label for="fp-cat">분야로 좁히기</label><select id="fp-cat">' + opts + '</select></div>' +
+      '<button type="button" class="btn btn-sm" data-action="fp-random">아무 두 브랜드</button>' +
+      '</div>' +
+      '</div>' +
+      '<div class="free-msg" id="fp-msg" role="status"></div>' +
+      '<div class="cp-quick" id="fp-quick" aria-label="빠른 선택"></div>' +
+      '<div class="cp-result" id="fp-result" hidden></div>';
+  }
   function openFreePanel() {
+    var sec = document.getElementById('custom-path');
+    if (sec) {
+      try { sec.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { sec.scrollIntoView(); }
+      var f0 = document.getElementById('fp-from');
+      if (f0) setTimeout(function () { try { f0.focus({ preventScroll: true }); } catch (e) { f0.focus(); } }, 320);
+      return;
+    }
     var panel = $('#free-panel');
     if (!panel) {
       panel = document.createElement('div');
       panel.id = 'free-panel';
-      panel.className = 'free-panel';
+      panel.className = 'free-panel cp-panel';
+      panel.innerHTML = '<h3>내 브랜드 경로 확인하기</h3>' +
+        '<p>이번 주 그래프에서 출발 브랜드와 도착 브랜드를 골라 최단 경로 퍼즐을 바로 열어 볼 수 있습니다. 이름을 입력하면 추천 목록이 나옵니다.</p>' +
+        customBuilderHTML();
       var g = $('#game');
       g.parentNode.insertBefore(panel, g.nextSibling);
     }
     panel.hidden = false;
-    renderFreePanel();
+    bindCustomBuilder();
     try { panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
   }
-  function renderFreePanel() {
-    var panel = $('#free-panel');
-    if (!panel) return;
-    panel.innerHTML = '<h3>임의의 두 단어 이어 보기</h3>' +
-      '<p>이번 주 그래프의 어떤 두 단어든 골라 이어 볼 수 있습니다. 이름을 입력하면 추천 목록이 나옵니다.</p>' +
-      '<div class="free-fields">' +
-      '<div class="fp-field"><label for="fp-from">출발 단어</label><input id="fp-from" type="text" autocomplete="off" placeholder="예: 스타벅스"><div class="fp-suggest" id="fp-from-list" hidden></div></div>' +
-      '<div class="fp-field"><label for="fp-to">목표 단어</label><input id="fp-to" type="text" autocomplete="off" placeholder="예: 로보락"><div class="fp-suggest" id="fp-to-list" hidden></div></div>' +
-      '<button type="button" class="btn btn-primary" data-action="fp-start">이어 보기</button>' +
-      '</div>' +
-      '<div class="free-actions"><button type="button" class="btn btn-sm" data-action="fp-random">아무 두 단어</button><span class="free-msg" id="fp-msg"></span></div>';
-    FREE = { from: null, to: null };
+  function bindCustomBuilder() {
+    if (!$('#fp-from')) return;
     bindFreeField('fp-from', 'fp-from-list', 'from');
     bindFreeField('fp-to', 'fp-to-list', 'to');
+    var catSel = $('#fp-cat');
+    if (catSel) {
+      catSel.value = FREE.catKey || '';
+      if (catSel.getAttribute('data-bound') !== '1') {
+        catSel.setAttribute('data-bound', '1');
+        catSel.addEventListener('change', function () {
+          FREE.catKey = catSel.value;
+          FREE.from = null; FREE.to = null;
+          var f = $('#fp-from'), t = $('#fp-to');
+          if (f) f.value = '';
+          if (t) t.value = '';
+          var l1 = $('#fp-from-list'), l2 = $('#fp-to-list');
+          if (l1) { l1.hidden = true; l1.innerHTML = ''; }
+          if (l2) { l2.hidden = true; l2.innerHTML = ''; }
+          var msg = $('#fp-msg'); if (msg) msg.textContent = '';
+          var res = $('#fp-result'); if (res) { res.hidden = true; res.innerHTML = ''; }
+          renderQuickChips();
+        });
+      }
+    }
+    renderQuickChips();
+  }
+  function renderQuickChips() {
+    var box = $('#fp-quick');
+    if (!box || !M) return;
+    var ci = FREE.catKey ? catIdxByKey(FREE.catKey) : -1;
+    var pool = [], i, seen = {};
+    if (ci >= 0) {
+      for (i = 0; i < M.nodes.length; i++) if ((M.nodes[i].cats || []).indexOf(ci) !== -1) pool.push(i);
+      pool.sort(function (a, b) {
+        var ra = M.nodes[a].rank == null ? 999 : M.nodes[a].rank, rb = M.nodes[b].rank == null ? 999 : M.nodes[b].rank;
+        return (ra - rb) || (M.nodes[b].mentions - M.nodes[a].mentions) || cmpName(M.nodes[a].name, M.nodes[b].name);
+      });
+    } else {
+      var pz = (CORE && CORE.puzzles && CORE.puzzles.puzzles && CORE.puzzles.puzzles[0]) || null;
+      if (pz) [pz.start, pz.end].forEach(function (x) { if (!seen[x]) { seen[x] = 1; pool.push(x); } });
+      var order = [];
+      for (i = 0; i < M.nodes.length; i++) order.push(i);
+      order.sort(function (a, b) {
+        return (M.nodes[b].mentions - M.nodes[a].mentions) || (M.adj[b].length - M.adj[a].length) || cmpName(M.nodes[a].name, M.nodes[b].name);
+      });
+      for (i = 0; i < order.length && pool.length < 10; i++) {
+        var nm = M.nodes[order[i]].name;
+        if (!seen[order[i]] && nm.length <= 14 && nm.indexOf('(') === -1) { seen[order[i]] = 1; pool.push(order[i]); }
+      }
+    }
+    pool = pool.slice(0, 10);
+    box.innerHTML = '<span class="cq-k">' + (ci >= 0 ? esc(catName(ci)) + ' 분야 빠른 선택' : '빠른 선택') + '</span>' +
+      pool.map(function (idx) {
+        return '<button type="button" class="chip chip-btn" data-action="fp-chip" data-node="' + idx + '">' + esc(M.nodes[idx].name) + '</button>';
+      }).join('');
+  }
+  function applyFreeChip(idx) {
+    if (isNaN(idx) || !M.nodes[idx]) return;
+    var f = $('#fp-from'), t = $('#fp-to');
+    if (!f || !t) return;
+    if (FREE.from == null && !f.value.trim()) { f.value = M.nodes[idx].name; FREE.from = idx; }
+    else if (FREE.to == null && !t.value.trim()) { t.value = M.nodes[idx].name; FREE.to = idx; }
+    else { t.value = M.nodes[idx].name; FREE.to = idx; }
+    var msg = $('#fp-msg'); if (msg) msg.textContent = '';
   }
   function bindFreeField(inputId, listId, which) {
     var input = document.getElementById(inputId), list = document.getElementById(listId);
-    if (!input || !list) return;
+    if (!input || !list || input.getAttribute('data-bound') === '1') return;
+    input.setAttribute('data-bound', '1');
     function update() {
       var q = norm(input.value);
       FREE[which] = null;
       if (!q) { list.hidden = true; list.innerHTML = ''; return; }
       var hits = [];
       for (var i = 0; i < M.nodes.length; i++) {
-        var nm = M.nodes[i].name;
-        if (norm(nm).indexOf(q) !== -1) {
+        if (!nodeInFreeCat(i)) continue;
+        if (norm(M.nodes[i].name).indexOf(q) !== -1) {
           hits.push(i);
           if (hits.length > 400) break;
         }
@@ -1178,7 +1298,11 @@
         return M.nodes[b].mentions - M.nodes[a].mentions;
       });
       hits = hits.slice(0, 8);
-      if (!hits.length) { list.hidden = true; list.innerHTML = ''; return; }
+      if (!hits.length) {
+        list.innerHTML = '<p class="s-empty">' + esc('"' + input.value.trim() + '"에 맞는 브랜드를 찾지 못했습니다. ' + (FREE.catKey ? '분야를 전체 분야로 바꾸거나 ' : '') + '다른 이름을 넣어 보세요.') + '</p>';
+        list.hidden = false;
+        return;
+      }
       list.innerHTML = hits.map(function (i) {
         return '<button type="button" data-idx="' + i + '"><span>' + esc(M.nodes[i].name) + '</span><span class="s-cat">' + esc(catName(M.nodes[i].cat)) + '</span></button>';
       }).join('');
@@ -1197,34 +1321,143 @@
       if (e.key === 'Enter') {
         e.preventDefault();
         if (FREE[which] == null) {
-          var q = norm(input.value), best = null;
+          var q = norm(input.value), best = -1;
           for (var i = 0; i < M.nodes.length; i++) {
+            if (!nodeInFreeCat(i)) continue;
             if (norm(M.nodes[i].name) === q) { best = i; break; }
           }
-          if (best != null) FREE[which] = best;
+          if (best >= 0) { FREE[which] = best; list.hidden = true; }
         }
+        if (FREE.from != null && FREE.to != null) startFreeFromInputs();
       }
     });
   }
+  function freeNodeFor(inputId, which) {
+    if (which === 'from' && FREE.from != null) return FREE.from;
+    if (which === 'to' && FREE.to != null) return FREE.to;
+    var input = document.getElementById(inputId);
+    if (!input || !input.value.trim()) return null;
+    var v = norm(input.value);
+    for (var i = 0; i < M.nodes.length; i++) {
+      if (!nodeInFreeCat(i)) continue;
+      if (norm(M.nodes[i].name) === v || norm(M.nodes[i].slug || '') === v) return i;
+    }
+    return null;
+  }
+  function freeNodeOutsideCat(inputId) {
+    var input = document.getElementById(inputId);
+    if (!input || !input.value.trim()) return -1;
+    var v = norm(input.value);
+    for (var i = 0; i < M.nodes.length; i++) {
+      if (norm(M.nodes[i].name) === v || norm(M.nodes[i].slug || '') === v) return i;
+    }
+    return -1;
+  }
   function startFreeFromInputs() {
-    var msg = $('#fp-msg');
-    var a = FREE.from, b = FREE.to;
-    if (a == null) {
-      var va = norm(($('#fp-from') || {}).value);
-      for (var i = 0; i < M.nodes.length; i++) if (norm(M.nodes[i].name) === va) { a = i; break; }
+    var msg = $('#fp-msg'), res = $('#fp-result');
+    if (msg) msg.textContent = '';
+    if (res) { res.hidden = true; res.innerHTML = ''; }
+    var a = freeNodeFor('fp-from', 'from'), b = freeNodeFor('fp-to', 'to');
+    if (a == null || b == null) {
+      if (FREE.catKey && (a == null ? freeNodeOutsideCat('fp-from') : freeNodeOutsideCat('fp-to')) >= 0) {
+        if (msg) msg.textContent = '선택한 분야에 없는 브랜드입니다. 분야를 전체 분야로 바꾸거나 다른 브랜드를 골라 주세요.';
+      } else if (msg) {
+        msg.textContent = '목록에서 출발 브랜드와 도착 브랜드를 골라 주세요.';
+      }
+      return;
     }
-    if (b == null) {
-      var vb = norm(($('#fp-to') || {}).value);
-      for (var j = 0; j < M.nodes.length; j++) if (norm(M.nodes[j].name) === vb) { b = j; break; }
-    }
-    if (a == null || b == null) { if (msg) msg.textContent = '두 단어 모두 목록에서 골라 주세요.'; return; }
-    if (a === b) { if (msg) msg.textContent = '같은 단어입니다. 다른 단어를 골라 주세요.'; return; }
+    if (a === b) { if (msg) msg.textContent = '같은 브랜드입니다. 다른 브랜드를 골라 주세요.'; return; }
     var dist = bfsFrom(b);
     var d = dist[a];
-    if (d < 1) { if (msg) msg.textContent = '이 두 단어는 이번 주 데이터에서 이어지지 않습니다. 다른 단어를 골라 보세요.'; return; }
-    if (d === 1) { if (msg) msg.textContent = '두 단어가 바로 이어집니다(1칸). 출발과 목표를 다르게 골라 보세요.'; return; }
-    if (d > 6) { if (msg) msg.textContent = '두 단어가 ' + d + '칸으로 멀어 조금 어렵습니다. 다른 단어를 골라 보세요.'; return; }
-    startFreeGame(a, b, d);
+    if (d >= 1) {
+      FREE.from = a; FREE.to = b;
+      var fi = $('#fp-from'), ti = $('#fp-to');
+      if (fi) fi.value = M.nodes[a].name;
+      if (ti) ti.value = M.nodes[b].name;
+      startFreeGame(a, b, d);
+      return;
+    }
+    showUnreachable(a, b);
+  }
+  function nearestHub(idx) {
+    var dist = bfsFrom(idx);
+    var passes = [[2, 15], [1, 10], [1, 1]];
+    for (var p = 0; p < passes.length; p++) {
+      var minD = passes[p][0], minDeg = passes[p][1], best = null;
+      for (var i = 0; i < M.nodes.length; i++) {
+        if (i === idx) continue;
+        var d = dist[i];
+        if (d < minD || d > 4) continue;
+        var dg = M.adj[i].length;
+        if (dg < minDeg) continue;
+        if (!best || d < best.dist || (d === best.dist && dg > best.deg) ||
+            (d === best.dist && dg === best.deg && M.nodes[i].mentions > M.nodes[best.node].mentions)) {
+          best = { node: i, dist: d, deg: dg };
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+  function altGoals(startIdx, excludeIdx, limit) {
+    var dist = bfsFrom(startIdx);
+    var startCats = M.nodes[startIdx].cats || [];
+    var cands = [];
+    for (var i = 0; i < M.nodes.length; i++) {
+      if (i === startIdx || i === excludeIdx) continue;
+      var d = dist[i];
+      if (d < 2 || d > 4) continue;
+      var nd = M.nodes[i];
+      if (nd.mentions < 2 || nd.name.length < 2 || nd.name.length > 16 || nd.name.indexOf('(') !== -1) continue;
+      var shared = (nd.cats || []).some(function (c) { return startCats.indexOf(c) !== -1; });
+      if (shared) continue;
+      cands.push({ node: i, dist: d, mentions: nd.mentions });
+    }
+    cands.sort(function (a, b) {
+      return (b.mentions - a.mentions) || (a.dist - b.dist) || cmpName(M.nodes[a.node].name, M.nodes[b.node].name);
+    });
+    return cands.slice(0, limit);
+  }
+  function showUnreachable(a, b) {
+    var msg = $('#fp-msg'), res = $('#fp-result');
+    var A = M.nodes[a], B = M.nodes[b];
+    if (msg) msg.textContent = josa(A.name, '과', '와') + ' ' + josa(B.name, '은', '는') + ' 이번 주 데이터에서 이어지지 않습니다. 가장 가까운 허브 브랜드와 대안 경로를 찾았습니다.';
+    if (!res) return;
+    var hubA = nearestHub(a), hubB = nearestHub(b), alts = altGoals(a, b, 2);
+    var btns = [], seen = {};
+    function addBtn(from, to, d, label) {
+      var k = from + '-' + to;
+      if (from === to || seen[k] || !(d >= 1)) return;
+      seen[k] = 1;
+      btns.push('<button type="button" class="btn btn-sm cp-alt-btn" data-action="fp-alt" data-from="' + from + '" data-to="' + to + '">' + esc(label) + '</button>');
+    }
+    if (hubA) addBtn(a, hubA.node, hubA.dist, A.name + ' → ' + M.nodes[hubA.node].name + ' (' + hubA.dist + '칸) 풀기');
+    if (hubB) addBtn(hubB.node, b, hubB.dist, M.nodes[hubB.node].name + ' → ' + B.name + ' (' + hubB.dist + '칸) 풀기');
+    alts.forEach(function (c) { addBtn(a, c.node, c.dist, A.name + ' → ' + M.nodes[c.node].name + ' (' + c.dist + '칸) 풀기'); });
+    var hubsTxt = '';
+    if (hubA) hubsTxt += A.name + ' 쪽 가까운 허브는 ' + M.nodes[hubA.node].name + '(' + hubA.dist + '칸)';
+    if (hubB) hubsTxt += (hubsTxt ? ', ' : '') + B.name + ' 쪽 가까운 허브는 ' + M.nodes[hubB.node].name + '(' + hubB.dist + '칸)';
+    res.innerHTML =
+      '<div class="cp-alt" id="fp-alt">' +
+      '<p class="cp-alt-lead">' + esc(josa(A.name, '과', '와') + ' ' + josa(B.name, '은', '는') + ' 이번 주 데이터에서 한 연결망 안에 없습니다.') + (hubsTxt ? ' ' + esc(hubsTxt + '입니다.') : '') + ' 대신 이 경로로 이어 볼 수 있습니다.</p>' +
+      (btns.length ? '<div class="cp-alt-list">' + btns.join('') + '</div>' : '<p class="cp-alt-lead">대신 다른 브랜드를 골라 보세요.</p>') +
+      '<p class="cp-alt-links"><a href="' + BASE + 'brand/' + encodeURIComponent(A.slug || A.name) + '/">' + esc(A.name) + ' 브랜드 페이지</a>' +
+      '<span class="sep">/</span><a href="' + BASE + 'brand/' + encodeURIComponent(B.slug || B.name) + '/">' + esc(B.name) + ' 브랜드 페이지</a></p>' +
+      '</div>';
+    res.hidden = false;
+    try { res.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
+  }
+  function prefillCustomForm(params) {
+    if (!params) return;
+    var catKey = params.get('cat');
+    if (catKey) {
+      var ci = catIdxByKey(catKey);
+      if (ci >= 0) { FREE.catKey = M.cats[ci][0]; var sel = $('#fp-cat'); if (sel) sel.value = FREE.catKey; }
+    }
+    var fromSlug = params.get('from'), toSlug = params.get('to');
+    if (fromSlug) { var a = resolveSlug(fromSlug); if (a >= 0) { FREE.from = a; var fi = $('#fp-from'); if (fi) fi.value = M.nodes[a].name; } }
+    if (toSlug) { var b = resolveSlug(toSlug); if (b >= 0) { FREE.to = b; var ti = $('#fp-to'); if (ti) ti.value = M.nodes[b].name; } }
+    renderQuickChips();
   }
   function startFreeGame(a, b, d) {
     var A = M.nodes[a], B = M.nodes[b];
@@ -1234,7 +1467,7 @@
       start_slug: A.slug || A.name, end_slug: B.slug || B.name,
       start_cat: A.cat, end_cat: B.cat
     };
-    if (PAGE === 'home' && window.history && history.replaceState) {
+    if ((PAGE === 'home' || PAGE === 'custom') && window.history && history.replaceState) {
       try { history.replaceState(null, '', '?from=' + encodeURIComponent(P.start_slug) + '&to=' + encodeURIComponent(P.end_slug)); } catch (e) {}
     }
     startGame(P, 'free');
@@ -1244,10 +1477,12 @@
     var pool = [];
     for (var i = 0; i < M.nodes.length; i++) {
       var n = M.nodes[i];
+      if (!nodeInFreeCat(i)) continue;
       if (n.mentions >= 2 && n.name.length >= 2 && n.name.length <= 14 && n.name.indexOf('(') === -1 && M.adj[i].length >= 3) pool.push(i);
     }
-    if (!pool.length) pool = M.adj.map(function (_, i) { return i; });
-    for (var t = 0; t < 40; t++) {
+    if (!pool.length) { for (var j = 0; j < M.nodes.length; j++) if (nodeInFreeCat(j)) pool.push(j); }
+    var requireDiff = !FREE.catKey;
+    for (var t = 0; t < 60; t++) {
       var s = pool[Math.floor(Math.random() * pool.length)];
       var dist = bfsFrom(s);
       var ends = [];
@@ -1255,11 +1490,16 @@
         var d = dist[k];
         if (d >= 3 && d <= 4 && pool.indexOf(k) !== -1) {
           var shared = M.nodes[k].cats.some(function (c) { return M.nodes[s].cats.indexOf(c) !== -1; });
-          if (!shared) ends.push(k);
+          if (!requireDiff || !shared) ends.push(k);
         }
       }
       if (ends.length) {
         var e = ends[Math.floor(Math.random() * ends.length)];
+        FREE.from = s; FREE.to = e;
+        var fi = $('#fp-from'), ti = $('#fp-to');
+        if (fi) fi.value = M.nodes[s].name;
+        if (ti) ti.value = M.nodes[e].name;
+        if (msg) msg.textContent = '';
         startFreeGame(s, e, dist[e]);
         return;
       }
@@ -1487,6 +1727,31 @@
       }
       return;
     }
+    if (act === 'open-custom') {
+      e.preventDefault();
+      var cpSec = document.getElementById('custom-path');
+      if (cpSec) { try { cpSec.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (err) { cpSec.scrollIntoView(); } }
+      var cpFrom = document.getElementById('fp-from');
+      if (cpFrom) setTimeout(function () { try { cpFrom.focus({ preventScroll: true }); } catch (err) { cpFrom.focus(); } }, 320);
+      return;
+    }
+    if (act === 'fp-chip') { applyFreeChip(parseInt(t.getAttribute('data-node'), 10)); return; }
+    if (act === 'fp-start') { if (M) startFreeFromInputs(); return; }
+    if (act === 'fp-random') { if (M) randomFreePair(); return; }
+    if (act === 'fp-alt') {
+      var fa = parseInt(t.getAttribute('data-from'), 10), fb = parseInt(t.getAttribute('data-to'), 10);
+      if (M && !isNaN(fa) && !isNaN(fb) && fa !== fb) {
+        var fd = bfsFrom(fb)[fa];
+        if (fd >= 1) {
+          FREE.from = fa; FREE.to = fb;
+          var ffi = $('#fp-from'), fti = $('#fp-to');
+          if (ffi) ffi.value = M.nodes[fa].name;
+          if (fti) fti.value = M.nodes[fb].name;
+          startFreeGame(fa, fb, fd);
+        }
+      }
+      return;
+    }
     if (!S) return;
     if (act === 'pick') {
       var n = parseInt(t.getAttribute('data-node'), 10);
@@ -1501,14 +1766,19 @@
       if (np) window.location.href = BASE + 'puzzles/' + np.id + '/';
     }
     else if (act === 'free') { openFreePanel(); }
+    else if (act === 'alt-goal') {
+      var ast = parseInt(t.getAttribute('data-start'), 10), aen = parseInt(t.getAttribute('data-node'), 10);
+      if (!isNaN(ast) && !isNaN(aen) && ast !== aen) {
+        var ad = bfsFrom(aen)[ast];
+        if (ad >= 1) startFreeGame(ast, aen, ad);
+      }
+    }
     else if (act === 'copy-result') {
       copyToClipboard(resultText()).then(function (ok) { flash(t, ok ? '복사했습니다' : '복사 실패'); });
     }
     else if (act === 'copy-link') {
       copyToClipboard(shareUrl()).then(function (ok) { flash(t, ok ? '복사했습니다' : '복사 실패'); });
     }
-    else if (act === 'fp-start') { startFreeFromInputs(); }
-    else if (act === 'fp-random') { randomFreePair(); }
   });
 
   // ---------- init ----------
@@ -1527,12 +1797,17 @@
     function stopSlow() { clearTimeout(slowTimer); }
     loadCore().then(function (core) {
       stopSlow();
-      M = buildModel(core.graph);
-      if (!core.graph.nodes || !core.graph.nodes.length) { el.innerHTML = emptyHTML('graph'); return; }
-      var puzzles = core.puzzles;
-      if (!puzzles.puzzles || !puzzles.puzzles.length) { el.innerHTML = emptyHTML('puzzles'); return; }
-
+      var g = core.graph || {};
+      if (!g.nodes || !g.nodes.length) { CORE = null; el.innerHTML = emptyHTML('graph'); return; }
+      M = buildModel(g);
+      var puzzles = core.puzzles || {};
       var params = new URLSearchParams(window.location.search);
+      if ($('#fp-from')) {
+        bindCustomBuilder();
+        prefillCustomForm(params);
+      }
+      if (!puzzles.puzzles || !puzzles.puzzles.length) { CORE = null; el.innerHTML = emptyHTML('puzzles'); return; }
+
       var pid = PAGE_PUZZLE || params.get('p') || '';
       var fromSlug = params.get('from'), toSlug = params.get('to');
 
@@ -1557,7 +1832,14 @@
         }
         el.innerHTML = '<div class="game-empty"><h2>요청한 두 단어를 이을 수 없습니다</h2>' +
           '<p>이번 주 데이터에서 두 단어가 이어지지 않거나, 주소의 단어 이름이 올바르지 않습니다.</p>' +
-          '<p><a class="btn btn-primary" href="' + BASE + 'index.html">오늘의 퍼즐로 돌아가기</a></p></div>';
+          '<p><a class="btn btn-primary" href="' + BASE + 'index.html">오늘의 퍼즐로 돌아가기</a> ' +
+          '<a class="btn" href="' + BASE + 'custom/index.html">직접 경로에서 다시 고르기</a></p></div>';
+        return;
+      }
+
+      if (PAGE === 'custom') {
+        el.innerHTML = '<div class="cp-placeholder"><h2>여기에 퍼즐이 열립니다</h2>' +
+          '<p>위에서 출발 브랜드와 도착 브랜드를 고르고 <strong>경로 확인하고 한 판 풀기</strong>를 누르면 최단 경로 퍼즐이 이 자리에 열립니다.</p></div>';
         return;
       }
 

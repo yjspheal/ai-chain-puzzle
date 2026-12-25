@@ -483,7 +483,7 @@ def main():
 
     def dot_in_chrome(page, tag):
         res = page.evaluate("""() => {
-            const skipSel = 'script, style, blockquote, .rel-quote, .rel-q, .rel-word, .rel-domain, .tut-ev, .last-ev .rel-quote';
+            const skipSel = 'script, style, blockquote, .rel-quote, .rel-q, .rel-word, .rel-domain, .tut-ev, .last-ev .rel-quote, .chip, .bn-name, .bc-name, .cc-name, .cc-top, .brand-hero .hero-title, .src-pill';
             const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
             const hits = []; let node;
             while ((node = walker.nextNode())) {
@@ -1255,9 +1255,13 @@ def main():
               "every brand word in the step compare links to its GenRank /ko-kr/e/ page", na["genrankLinkCount"])
         check(all(r["flag"] == "같음" and not r["diff"] for r in na["stepRows"]),
               "identical path marks every step as 같음", [r["flag"] for r in na["stepRows"]])
-        check(len(na["nonGenrankLinks"]) == 1 and na["nonGenrankLinks"][0]["text"] == "사실 근거 보러 가기"
-              and na["nonGenrankLinks"][0]["href"].endswith("#connections"),
-              "only the internal facts scroll link is not an external GenRank link", na["nonGenrankLinks"])
+        non_gr = na["nonGenrankLinks"]
+        facts_links = [x for x in non_gr if x["text"] == "사실 근거 보러 가기" and (x["href"] or "").endswith("#connections")]
+        other_links = [x for x in non_gr if x not in facts_links]
+        internal_brand_links = [x for x in other_links if "brand/" in (x["href"] or "")]
+        check(len(facts_links) == 1 and len(internal_brand_links) == len(other_links)
+              and len(internal_brand_links) >= len(p01["path"]),
+              "next actions: non-GenRank links are the internal facts scroll link and internal brand pages", na["nonGenrankLinks"][:4])
         check(na["resultHeadBottom"] is not None and -4 <= na["top"] - na["resultHeadBottom"] <= 100,
               "next actions card sits directly under the result head", {"gap": (na["top"] - na["resultHeadBottom"]) if na["resultHeadBottom"] is not None else None})
         g["result_kicker"] = page.inner_text(".result-kicker")
@@ -1500,7 +1504,7 @@ def main():
         g["free_mode_title"] = pm.inner_text("#hero-title").replace("\n", " ")
         g["free_mode_choices"] = len(choices(pm))
         check(g["giveup_kicker"] == "정답 경로", "give up shows 정답 경로", g["giveup_kicker"])
-        check(g["free_mode_eyebrow"] == "자유 모드" and "스타벅스" in g["free_mode_title"] and "로보락" in g["free_mode_title"] and 6 <= g["free_mode_choices"] <= 8,
+        check(g["free_mode_eyebrow"] == "직접 경로" and "스타벅스" in g["free_mode_title"] and "로보락" in g["free_mode_title"] and 6 <= g["free_mode_choices"] <= 8,
               "free mode starts with 6-8 choices", [g["free_mode_eyebrow"], g["free_mode_title"], g["free_mode_choices"]])
         overflow(pm, "desktop-free")
         dot_in_chrome(pm, "desktop-free")
@@ -1706,6 +1710,427 @@ def main():
         ctx.close()
         browser.close()
 
+    # ---------- v9: custom path, brand/category pages, next actions v9, error / empty states ----------
+    v9 = {"custom": {}, "brand": {}, "category": {}, "next_actions": {}, "error": {}}
+    report["v9"] = v9
+    from urllib.parse import quote as _quote
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=["--no-sandbox"])
+
+        def solve_path(page, start, end):
+            dist = bfs(adj_lists, end)
+            cur, guard = start, 0
+            while cur != end and guard < 14:
+                guard += 1
+                ch = choices(page)
+                dec = [c for c in ch if dist[c["node"]] == dist[cur] - 1]
+                if not dec:
+                    return False
+                click_node(page, dec[0]["node"])
+                cur = dec[0]["node"]
+            page.wait_for_selector("#result-title", timeout=20000)
+            return cur == end
+
+        # ===== desktop 1280x800: home entry -> custom path reachable -> result next actions -> brand/category page =====
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800}, locale="ko-KR")
+        page = ctx.new_page()
+        attach(page, "v9-desktop")
+        page.goto(base + "index.html", wait_until="networkidle")
+        page.evaluate("() => localStorage.setItem('acp.v6.tutorial', '1')")
+        page.reload(wait_until="networkidle")
+        wait_game(page)
+        time.sleep(0.3)
+        v9["custom"]["desktop_top_link"] = page.evaluate("""() => {
+            const a = document.querySelector('#top-custom-link'); if (!a) return null;
+            const r = a.getBoundingClientRect();
+            return { text: a.textContent.trim(), top: Math.round(r.top), bottom: Math.round(r.bottom), h: Math.round(r.height),
+                     visible: r.height > 0 && r.width > 0, inFirstScreen: r.top >= 0 && r.bottom <= innerHeight, href: a.getAttribute('href') };
+        }""")
+        tl = v9["custom"]["desktop_top_link"]
+        check(tl is not None and tl["visible"] and tl["inFirstScreen"] and tl["text"] == "내 브랜드 경로 확인하기",
+              "v9 desktop home: '내 브랜드 경로 확인하기' entry visible in first screen", tl)
+        v9["custom"]["home_intro"] = page.inner_text(".intro-line")
+        check("주간 마케팅 회의 10분 전" in v9["custom"]["home_intro"] and "3분" in v9["custom"]["home_intro"],
+              "v9 home intro names the user and the moment", v9["custom"]["home_intro"][:120])
+        page.evaluate("window.scrollTo(0, 0)")
+        time.sleep(0.15)
+        f = os.path.join(out, "desktop_home.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+
+        page.click("#top-custom-link")
+        time.sleep(0.9)
+        v9["custom"]["after_cta"] = page.evaluate("""() => ({
+            scrollY: Math.round(window.scrollY),
+            secTop: Math.round(document.querySelector('#custom-path').getBoundingClientRect().top),
+            focused: document.activeElement ? document.activeElement.id : '',
+            secVisible: document.querySelector('#custom-path').getBoundingClientRect().height > 0
+        })""")
+        ac = v9["custom"]["after_cta"]
+        check(ac["secVisible"] and ac["focused"] == "fp-from" and -90 <= ac["secTop"] <= 200,
+              "v9 CTA scrolls to the custom path builder and focuses the start field", ac)
+        page.fill("#fp-from", "zzzzqq")
+        time.sleep(0.35)
+        v9["custom"]["empty_search"] = page.evaluate("""() => {
+            const l = document.querySelector('#fp-from-list');
+            return { hidden: l.hidden, visible: l.getBoundingClientRect().height > 0, text: l.innerText.trim() };
+        }""")
+        es = v9["custom"]["empty_search"]
+        check(es["visible"] and "찾지 못했습니다" in es["text"], "v9 custom path: empty search shows a guidance message", es)
+        page.select_option("#fp-cat", "services-financial-banks")
+        time.sleep(0.3)
+        v9["custom"]["cat_chips"] = page.evaluate("""() => [...document.querySelectorAll('#fp-quick button')].map(b => b.textContent.trim())""")
+        check(len(v9["custom"]["cat_chips"]) >= 5 and "하나은행" in v9["custom"]["cat_chips"],
+              "v9 custom path: field filter narrows quick picks to that field", v9["custom"]["cat_chips"][:6])
+        page.fill("#fp-from", "스타벅스")
+        time.sleep(0.3)
+        v9["custom"]["cat_miss"] = page.inner_text("#fp-from-list")
+        check("찾지 못했습니다" in v9["custom"]["cat_miss"] and "분야" in v9["custom"]["cat_miss"],
+              "v9 custom path: a brand outside the chosen field gets a guidance message", v9["custom"]["cat_miss"])
+        page.select_option("#fp-cat", "")
+        time.sleep(0.25)
+        page.fill("#fp-from", "하나은행")
+        time.sleep(0.35)
+        v9["custom"]["suggest_from"] = page.evaluate("""() => [...document.querySelectorAll('#fp-from-list button')].map(b => b.innerText.trim())""")
+        page.click("#fp-from-list button")
+        page.fill("#fp-to", "DB손해보험")
+        time.sleep(0.35)
+        page.click("#fp-to-list button")
+        page.locator("#custom-path").scroll_into_view_if_needed()
+        time.sleep(0.25)
+        overflow(page, "v9-custom-desktop")
+        dot_in_chrome(page, "v9-custom-desktop")
+        upjong_in_chrome(page, "v9-custom-desktop")
+        f = os.path.join(out, "desktop_custom_path.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        page.click('[data-action="fp-start"]')
+        wait_game(page)
+        time.sleep(0.3)
+        v9["custom"]["started"] = {"title": page.inner_text("#hero-title").replace("\n", " "), "eyebrow": page.inner_text("#hero-eyebrow-label"),
+                                    "progress": page.inner_text("#ep-progress"), "optimal": page.inner_text("#ep-optimal"), "url": page.url}
+        cs0 = v9["custom"]["started"]
+        check(cs0["title"] == p01["start_name"] + " → " + p01["end_name"] and cs0["optimal"] == "최단 %d칸" % p01["steps"]
+              and cs0["eyebrow"] == "직접 경로" and "from=" in cs0["url"] and "to=" in cs0["url"],
+              "v9 custom path: reachable pair starts a playable board immediately", cs0)
+        ok_custom = solve_path(page, p01["start"], p01["end"])
+        page.wait_for_selector(".result .step-card", timeout=20000)
+        time.sleep(0.3)
+        v9["next_actions"]["p01_ok"] = ok_custom
+        nai = next_actions_info(page)
+        v9["next_actions"]["p01"] = nai
+        check(ok_custom and nai is not None and nai["visible"] and len(nai["stepRows"]) == p01["steps"],
+              "v9 custom board solved: result shows 다음 할 일 with step compare", nai["title"] if nai else None)
+        sp = page.evaluate("""() => {
+            const a = document.querySelector('#na-start-brand-page');
+            return { text: a ? a.textContent.trim() : '', href: a ? a.getAttribute('href') : '',
+                     pages: [...document.querySelectorAll('.na-brand-page')].map(x => x.getAttribute('href')),
+                     alts: [...document.querySelectorAll('.na-alt-btn')].map(x => ({ text: x.textContent.trim(), action: x.getAttribute('data-action'), node: x.getAttribute('data-node') })) };
+        }""")
+        v9["next_actions"]["brand_links"] = sp
+        check(sp["href"] is not None and sp["href"].endswith("brand/%ED%95%98%EB%82%98%EC%9D%80%ED%96%89/") and len(sp["pages"]) >= len(p01["path"])
+              and all("brand/" in h for h in sp["pages"]),
+              "v9 result next actions: start brand page link + brand page link per brand", {"start": sp["href"], "pages": len(sp["pages"])})
+        check(len(sp["alts"]) >= 1 and all(a["action"] == "alt-goal" for a in sp["alts"]),
+              "v9 result next actions: one-click 다른 도착 브랜드 buttons", sp["alts"][:2])
+        page.evaluate("document.querySelector('#next-actions').scrollIntoView({block: 'start'})")
+        time.sleep(0.25)
+        overflow(page, "v9-result-next-actions-desktop")
+        dot_in_chrome(page, "v9-result-next-actions-desktop")
+        f = os.path.join(out, "desktop_result_next_actions.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        before_title = page.inner_text("#hero-title").replace("\n", " ")
+        alt_btn = page.locator(".na-alt-btn").first
+        alt_text = alt_btn.inner_text()
+        alt_btn.click()
+        time.sleep(0.6)
+        wait_game(page)
+        after_title = page.inner_text("#hero-title").replace("\n", " ")
+        v9["next_actions"]["alt_click"] = {"before": before_title, "after": after_title, "btn": alt_text}
+        check(after_title != before_title and p01["start_name"] in after_title,
+              "v9 result next actions: '다른 도착 브랜드로 이어 풀기' opens a new board from the same start", v9["next_actions"]["alt_click"])
+        # brand page (linked from result: /brand/{slug}/)
+        page.goto(base + "brand/" + _quote("하나은행") + "/", wait_until="networkidle")
+        time.sleep(0.3)
+        v9["brand"]["desktop"] = page.evaluate("""() => {
+            const q = s => document.querySelector(s);
+            return { title: document.title, h1: q('h1') ? q('h1').textContent.trim() : '',
+                     desc: (q('meta[name="description"]') || {}).content || '',
+                     canonical: (q('link[rel="canonical"]') || {}).href || '',
+                     ogTitle: (q('meta[property="og:title"]') || {}).content || '',
+                     ogImage: (q('meta[property="og:image"]') || {}).content || '',
+                     neighborLinks: [...document.querySelectorAll('.bn-name')].map(a => a.getAttribute('href')),
+                     genrankE: document.querySelectorAll('a[href*="/ko-kr/e/"]').length,
+                     genrankC: document.querySelectorAll('a[href*="/ko-kr/c/"]').length,
+                     genrankQ: document.querySelectorAll('a[href*="/ko-kr/q/"]').length,
+                     fromLinks: document.querySelectorAll('a[href*="custom/index.html?from="]').length,
+                     toLinks: document.querySelectorAll('a[href*="custom/index.html?to="]').length,
+                     puzzleLinks: [...document.querySelectorAll('.puzzle-card')].map(a => a.getAttribute('href')),
+                     sameCat: document.querySelectorAll('.chip-list a.chip').length,
+                     ld: !!q('script[type="application/ld+json"]'),
+                     overflowW: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 };
+        }""")
+        bd = v9["brand"]["desktop"]
+        check(bd["h1"] == "하나은행" and "하나은행" in bd["title"] and bd["desc"] and bd["ogTitle"] and bd["ogImage"] and "brand/" in bd["canonical"]
+              and len(bd["neighborLinks"]) >= 8 and all("/brand/" in h for h in bd["neighborLinks"])
+              and bd["genrankE"] >= 1 and bd["genrankC"] >= 1 and bd["genrankQ"] >= 1
+              and bd["fromLinks"] >= 1 and bd["toLinks"] >= 1 and "puzzles/p01/" in " ".join(bd["puzzleLinks"])
+              and bd["sameCat"] >= 8 and bd["ld"] and not bd["overflowW"],
+              "v9 brand page (/brand/하나은행/): title, description, OG, canonical, neighbor brand links, GenRank links, custom links, puzzle link, JSON-LD",
+              {k: bd[k] for k in ("h1", "title", "neighborLinks", "genrankE", "genrankC", "genrankQ", "puzzleLinks", "overflowW")})
+        dot_in_chrome(page, "v9-brand-desktop")
+        upjong_in_chrome(page, "v9-brand-desktop")
+        overflow(page, "v9-brand-desktop")
+        f = os.path.join(out, "desktop_brand_page.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        # click a neighbor brand link -> another brand page loads
+        page.click(".bn-name")
+        page.wait_for_load_state("networkidle")
+        time.sleep(0.25)
+        v9["brand"]["neighbor_nav"] = {"url": page.url, "h1": page.inner_text("h1")}
+        check("/brand/" in page.url and page.inner_text("h1") != "하나은행",
+              "v9 brand page: neighbor name opens that brand page", v9["brand"]["neighbor_nav"])
+        # brand page from custom link -> /custom/?from=slug prefilled
+        page.goto(base + "brand/" + _quote("하나은행") + "/", wait_until="networkidle")
+        page.click('a[href*="custom/index.html?from="]')
+        page.wait_for_load_state("networkidle")
+        time.sleep(0.45)
+        v9["brand"]["to_custom"] = {"url": page.url, "from": page.input_value("#fp-from")}
+        check("custom/index.html?from=" in page.url and page.input_value("#fp-from") == "하나은행",
+              "v9 brand page: '이 브랜드에서 경로 만들기' opens /custom/ with the brand prefilled", v9["brand"]["to_custom"])
+        # category page
+        page.goto(base + "category/services-financial-banks/", wait_until="networkidle")
+        time.sleep(0.25)
+        v9["category"]["desktop"] = page.evaluate("""() => ({
+            title: document.title, h1: (document.querySelector('h1') || {}).textContent.trim(),
+            desc: (document.querySelector('meta[name="description"]') || {}).content || '',
+            og: (document.querySelector('meta[property="og:image"]') || {}).content || '',
+            canonical: (document.querySelector('link[rel="canonical"]') || {}).href || '',
+            brandLinks: [...document.querySelectorAll('.chip-list a.chip')].map(a => a.getAttribute('href')),
+            questions: document.querySelectorAll('.cat-questions a').length,
+            edges: document.querySelectorAll('.bn-list .be-item').length,
+            genrankC: document.querySelectorAll('a[href*="/ko-kr/c/"]').length,
+            customCat: document.querySelectorAll('a[href*="custom/index.html?cat="]').length,
+            ld: !!document.querySelector('script[type="application/ld+json"]'),
+            overflowW: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+        })""")
+        cd = v9["category"]["desktop"]
+        check(cd["h1"] == "은행 및 뱅킹" and "은행 및 뱅킹" in cd["title"] and cd["desc"] and cd["og"] and "category/services-financial-banks/" in cd["canonical"]
+              and len(cd["brandLinks"]) >= 10 and all("/brand/" in h for h in cd["brandLinks"]) and cd["questions"] >= 2 and cd["edges"] >= 1
+              and cd["genrankC"] >= 1 and cd["customCat"] >= 1 and cd["ld"] and not cd["overflowW"],
+              "v9 category page (/category/services-financial-banks/): brands, questions, edges, GenRank field link, custom link, JSON-LD", cd)
+        dot_in_chrome(page, "v9-category-desktop")
+        upjong_in_chrome(page, "v9-category-desktop")
+        ctx.close()
+
+        # ===== desktop: unreachable pair -> nearest hub + alternative paths =====
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800}, locale="ko-KR")
+        page = ctx.new_page()
+        attach(page, "v9-custom-unreachable")
+        page.goto(base + "custom/index.html?from=" + _quote("하나은행"), wait_until="networkidle")
+        time.sleep(0.5)
+        v9["custom"]["page_from_prefill"] = {"from": page.input_value("#fp-from"), "to": page.input_value("#fp-to"),
+                                              "placeholder": page.inner_text("#game")[:60]}
+        check(v9["custom"]["page_from_prefill"]["from"] == "하나은행" and "여기에 퍼즐이 열립니다" in v9["custom"]["page_from_prefill"]["placeholder"],
+              "v9 /custom/?from=하나은행 prefills the start brand and shows the board placeholder", v9["custom"]["page_from_prefill"])
+        page.fill("#fp-to", "로보락")
+        time.sleep(0.35)
+        page.click("#fp-to-list button")
+        page.click('[data-action="fp-start"]')
+        time.sleep(0.5)
+        v9["custom"]["unreachable"] = page.evaluate("""() => ({
+            msg: (document.querySelector('#fp-msg') || {}).textContent || '',
+            visible: (() => { const e = document.querySelector('#fp-alt'); return !!(e && e.getBoundingClientRect().height > 0); })(),
+            lead: (document.querySelector('.cp-alt-lead') || {}).textContent || '',
+            btns: [...document.querySelectorAll('#fp-alt .cp-alt-btn')].map(b => b.textContent.trim()),
+            links: [...document.querySelectorAll('.cp-alt-links a')].map(a => a.getAttribute('href'))
+        })""")
+        un = v9["custom"]["unreachable"]
+        check(un["visible"] and "이어지지 않습니다" in un["msg"] and "허브" in un["lead"] and len(un["btns"]) >= 2
+              and all("칸" in b for b in un["btns"]) and len(un["links"]) == 2 and all("/brand/" in h for h in un["links"]),
+              "v9 custom path: unreachable pair shows nearest hub brands + alternative path buttons", un)
+        dot_in_chrome(page, "v9-custom-unreachable")
+        overflow(page, "v9-custom-unreachable")
+        page.click("#fp-alt .cp-alt-btn")
+        time.sleep(0.5)
+        wait_game(page)
+        v9["custom"]["after_alt_click"] = page.inner_text("#hero-title").replace("\n", " ")
+        check("→" in v9["custom"]["after_alt_click"] and page.locator("#neighbors .neighbor[data-node]").count() >= 6,
+              "v9 custom path: alternative path button opens a playable board", v9["custom"]["after_alt_click"])
+        # same start, other destination one-click from result is covered on p01 above; also test ?from&to URL on custom page
+        page.goto(base + "custom/index.html?from=" + _quote("하나은행") + "&to=" + _quote("DB손해보험"), wait_until="networkidle")
+        wait_game(page)
+        time.sleep(0.25)
+        v9["custom"]["url_pair"] = page.inner_text("#hero-title").replace("\n", " ")
+        check(v9["custom"]["url_pair"] == "하나은행 → DB손해보험", "v9 /custom/?from=&to= starts the chosen board", v9["custom"]["url_pair"])
+        ctx.close()
+
+        # ===== error / empty states (desktop + mobile), route interception without polluting global error lists =====
+        def state_checks(width, height, mobile, name_prefix):
+            sctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=2 if mobile else 1,
+                                       is_mobile=mobile, has_touch=mobile, locale="ko-KR")
+            sctx.add_init_script("try { localStorage.setItem('acp.v6.tutorial', '1'); } catch (e) {}")
+            local_errors = []
+            pg = sctx.new_page()
+            pg.on("pageerror", lambda e: local_errors.append(str(e)))
+            pg.route("**/data/graph.json", lambda route: route.abort())
+            pg.goto(base + "index.html", wait_until="domcontentloaded")
+            pg.wait_for_selector(".game-error", timeout=15000)
+            time.sleep(0.35)
+            err = pg.evaluate("""() => ({
+                visible: document.querySelector('.game-error').getBoundingClientRect().height > 0,
+                title: (document.querySelector('.game-error h2') || {}).textContent || '',
+                text: document.querySelector('.game-error').innerText.replace(/\\s+/g, ' '),
+                btn: (document.querySelector('.game-error [data-action="retry"]') || {}).textContent || ''
+            })""")
+            f = os.path.join(out, name_prefix + "_error_state.png")
+            pg.screenshot(path=f)
+            report["shots"].append(f)
+            pg.unroute("**/data/graph.json")
+            pg.evaluate("document.querySelector('.game-error [data-action=\"retry\"]').click()")
+            pg.wait_for_selector("#neighbors .neighbor[data-node]", timeout=20000)
+            time.sleep(0.2)
+            err["recovered"] = pg.locator("#neighbors .neighbor[data-node]").count() >= 6
+            pg.close()
+
+            pg2 = sctx.new_page()
+            pg2.on("pageerror", lambda e: local_errors.append(str(e)))
+            pg2.route("**/data/graph.json", lambda route: route.fulfill(status=200, content_type="application/json",
+                       body=json.dumps({"week_start": "2026-12-20", "week_label": "2026-52주", "cats": [], "models": [],
+                                        "questions": [], "nodes": [], "edges": []})))
+            pg2.goto(base + "index.html", wait_until="domcontentloaded")
+            pg2.wait_for_selector(".game-empty", timeout=15000)
+            time.sleep(0.35)
+            emp = pg2.evaluate("""() => ({
+                visible: document.querySelector('.game-empty').getBoundingClientRect().height > 0,
+                title: (document.querySelector('.game-empty h2') || {}).textContent || '',
+                text: document.querySelector('.game-empty').innerText.replace(/\\s+/g, ' '),
+                btn: (document.querySelector('.game-empty [data-action="retry"]') || {}).textContent || ''
+            })""")
+            f = os.path.join(out, name_prefix + "_empty_state.png")
+            pg2.screenshot(path=f)
+            report["shots"].append(f)
+            pg2.close()
+
+            pg3 = sctx.new_page()
+            pg3.route("**/data/puzzles.json", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps({"puzzles": []})))
+            pg3.goto(base + "index.html", wait_until="domcontentloaded")
+            pg3.wait_for_selector(".game-empty", timeout=15000)
+            time.sleep(0.25)
+            emp_pz = pg3.evaluate("""() => ({ title: (document.querySelector('.game-empty h2') || {}).textContent || '',
+                                              btn: (document.querySelector('.game-empty [data-action="retry"]') || {}).textContent || '' })""")
+            pg3.close()
+            sctx.close()
+            return {"error": err, "empty_graph": emp, "empty_puzzles": emp_pz, "page_errors": local_errors}
+
+        v9["error"]["desktop"] = state_checks(1280, 800, False, "desktop")
+        v9["error"]["mobile"] = state_checks(390, 844, True, "mobile")
+        for kk in ("desktop", "mobile"):
+            st = v9["error"][kk]
+            check(st["error"]["visible"] and "불러오지 못했습니다" in st["error"]["title"] and st["error"]["btn"] == "다시 불러오기"
+                  and st["error"]["recovered"] and not st["page_errors"],
+                  "v9 %s: snapshot load failure shows friendly error + 다시 불러오기, retry recovers" % kk, st["error"])
+            check(st["empty_graph"]["visible"] and "비어 있습니다" in st["empty_graph"]["title"] and st["empty_graph"]["btn"] == "다시 불러오기",
+                  "v9 %s: empty graph snapshot shows empty state + 다시 불러오기" % kk, st["empty_graph"])
+            check("열 수 있는 퍼즐이 없습니다" in st["empty_puzzles"]["title"] and st["empty_puzzles"]["btn"] == "다시 불러오기",
+                  "v9 %s: empty puzzle list shows empty state + 다시 불러오기" % kk, st["empty_puzzles"])
+
+        # ===== mobile 390x844: home entry, custom path suggestion, result next actions, brand page =====
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="ko-KR")
+        page = ctx.new_page()
+        attach(page, "v9-mobile")
+        page.goto(base + "index.html", wait_until="networkidle")
+        page.evaluate("() => localStorage.setItem('acp.v6.tutorial', '1')")
+        page.reload(wait_until="networkidle")
+        wait_game(page)
+        time.sleep(0.3)
+        v9["custom"]["mobile_top_link"] = page.evaluate("""() => {
+            const a = document.querySelector('#top-custom-link'); if (!a) return null; const r = a.getBoundingClientRect();
+            return { visible: r.height > 0, inFirstScreen: r.top >= 0 && r.bottom <= innerHeight, h: Math.round(r.height), bottom: Math.round(r.bottom) };
+        }""")
+        mt = v9["custom"]["mobile_top_link"]
+        check(mt is not None and mt["visible"] and mt["inFirstScreen"] and mt["h"] >= 32,
+              "v9 mobile home: '내 브랜드 경로 확인하기' entry visible in first screen", mt)
+        page.evaluate("window.scrollTo(0, 0)")
+        time.sleep(0.15)
+        overflow(page, "v9-mobile-home")
+        dot_in_chrome(page, "v9-mobile-home")
+        f = os.path.join(out, "mobile_home.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        page.click("#top-custom-link")
+        time.sleep(0.9)
+        page.fill("#fp-from", "하나은행")
+        time.sleep(0.35)
+        page.click("#fp-from-list button")
+        page.fill("#fp-to", "DB손해")
+        time.sleep(0.35)
+        v9["custom"]["mobile_suggest"] = page.evaluate("""() => ({
+            text: document.querySelector('#fp-to-list').innerText.trim(),
+            visible: document.querySelector('#fp-to-list').getBoundingClientRect().height > 0,
+            options: document.querySelectorAll('#fp-to-list button').length })""")
+        check(v9["custom"]["mobile_suggest"]["visible"] and v9["custom"]["mobile_suggest"]["options"] >= 1
+              and "DB손해보험" in v9["custom"]["mobile_suggest"]["text"],
+              "v9 mobile custom path: typing shows a suggestion list", v9["custom"]["mobile_suggest"])
+        page.evaluate("window.scrollTo(0, document.querySelector('#custom-path').getBoundingClientRect().top + window.scrollY - 8)")
+        time.sleep(0.25)
+        overflow(page, "v9-mobile-custom")
+        dot_in_chrome(page, "v9-mobile-custom")
+        upjong_in_chrome(page, "v9-mobile-custom")
+        f = os.path.join(out, "mobile_custom_path.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        page.click("#fp-to-list button")
+        page.click('[data-action="fp-start"]')
+        wait_game(page)
+        time.sleep(0.3)
+        ok_m = solve_path(page, p01["start"], p01["end"])
+        page.wait_for_selector(".result .step-card", timeout=20000)
+        time.sleep(0.3)
+        page.evaluate("document.querySelector('#next-actions').scrollIntoView({block: 'start'})")
+        time.sleep(0.3)
+        overflow(page, "v9-mobile-result-next-actions")
+        dot_in_chrome(page, "v9-mobile-result-next-actions")
+        f = os.path.join(out, "mobile_result_next_actions.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        v9["next_actions"]["mobile"] = page.evaluate("""() => ({
+            startPage: (document.querySelector('#na-start-brand-page') || {}).getAttribute ? document.querySelector('#na-start-brand-page').getAttribute('href') : '',
+            alt: document.querySelectorAll('.na-alt-btn').length, steps: document.querySelectorAll('.na-step').length,
+            copy: !!document.querySelector('#next-actions [data-action="copy-result"]'),
+            genrank: [...document.querySelectorAll('#next-actions a')].filter(a => a.href.startsWith('https://www.genrank.com/ko-kr/')).length,
+            overflowW: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 })""")
+        mn = v9["next_actions"]["mobile"]
+        check(ok_m and "brand/" in mn["startPage"] and mn["alt"] >= 1 and mn["steps"] == p01["steps"] and mn["copy"] and mn["genrank"] >= 4 and not mn["overflowW"],
+              "v9 mobile result: next actions include start brand page, 다른 도착 브랜드 button, step compare, copy, GenRank links", mn)
+        page.goto(base + "brand/" + _quote("하나은행") + "/", wait_until="networkidle")
+        time.sleep(0.3)
+        overflow(page, "v9-mobile-brand")
+        dot_in_chrome(page, "v9-mobile-brand")
+        upjong_in_chrome(page, "v9-mobile-brand")
+        f = os.path.join(out, "mobile_brand_page.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        page.goto(base + "custom/index.html", wait_until="networkidle")
+        time.sleep(0.4)
+        overflow(page, "v9-mobile-custom-page")
+        dot_in_chrome(page, "v9-mobile-custom-page")
+        upjong_in_chrome(page, "v9-mobile-custom-page")
+        page.goto(base + "categories/index.html", wait_until="networkidle")
+        time.sleep(0.25)
+        overflow(page, "v9-mobile-categories")
+        dot_in_chrome(page, "v9-mobile-categories")
+        page.goto(base + "brands/index.html", wait_until="networkidle")
+        time.sleep(0.25)
+        overflow(page, "v9-mobile-brands")
+        dot_in_chrome(page, "v9-mobile-brands")
+        ctx.close()
+        browser.close()
+
+
     # ---------- tutorial data check against real snapshot ----------
     nodes_t = tut_file["nodes"]
     a, b, m = tut_file["start"], tut_file["goal"], tut_file["mid"]
@@ -1854,8 +2279,11 @@ def main():
     docs_root = os.path.join(ROOT, "docs")
     # README screenshots committed under docs/screenshots/
     shot_dir = os.path.join(docs_root, "screenshots")
-    shot_names = ["desktop_home.png", "mobile_home.png", "desktop_connections.png", "mobile_connections.png",
-                  "desktop_result_next_actions.png", "mobile_result_next_actions.png"]
+    shot_names = ["desktop_home.png", "mobile_home.png", "desktop_custom_path.png", "mobile_custom_path.png",
+                  "desktop_brand_page.png", "mobile_brand_page.png", "desktop_result_next_actions.png",
+                  "mobile_result_next_actions.png", "desktop_error_state.png", "mobile_error_state.png",
+                  "desktop_empty_state.png", "mobile_empty_state.png",
+                  "desktop_connections.png", "mobile_connections.png"]
     readme_txt = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
     report["screenshots"] = {
         "dir": "docs/screenshots",
@@ -1908,6 +2336,117 @@ def main():
           [report["middle_dot_pages"], report["middle_dot_raw_files"]])
     check(not report["upjong_pages"] and not report["upjong_raw_files"], "no 업종 wording anywhere",
           [report["upjong_pages"], report["upjong_raw_files"]])
+
+    # ---------- v9: brand/category static pages, custom builder, README top ----------
+    from urllib.parse import quote as _v9q
+    v9s = {}
+    brand_root = os.path.join(docs_root, "brand")
+    cat_root = os.path.join(docs_root, "category")
+    brand_dirs = sorted(d for d in os.listdir(brand_root) if os.path.isdir(os.path.join(brand_root, d))) if os.path.isdir(brand_root) else []
+    cat_dirs = sorted(d for d in os.listdir(cat_root) if os.path.isdir(os.path.join(cat_root, d))) if os.path.isdir(cat_root) else []
+    v9s["brand_pages"] = len(brand_dirs)
+    v9s["category_pages"] = len(cat_dirs)
+    check(len(brand_dirs) == len(nodes), "v9 static: one brand page per node (%d)" % len(nodes), len(brand_dirs))
+    check(len(cat_dirs) == len(cats), "v9 static: one category page per field (%d)" % len(cats), len(cat_dirs))
+    brand_bad = []
+    for nd in nodes:
+        slug = nd[1] or nd[0]
+        p = os.path.join(brand_root, slug, "index.html")
+        if not os.path.isfile(p) or os.path.getsize(p) < 4000:
+            brand_bad.append(slug)
+            continue
+        txt = open(p, encoding="utf-8").read()
+        need = ("<title>", 'name="description"', 'property="og:title"', 'property="og:description"', 'property="og:image"',
+                'rel="canonical"', "/ko-kr/e/", "/ko-kr/c/", "custom/index.html?from=", 'application/ld+json', 'class="bn-name"')
+        if not all(x in txt for x in need) or "/brand/" not in txt:
+            brand_bad.append(slug)
+    v9s["brand_bad"] = brand_bad[:10]
+    check(not brand_bad, "v9 static: every brand page has title/description/OG/canonical/JSON-LD, GenRank links, neighbor + custom links", brand_bad[:5])
+    cat_bad = []
+    for c in cats:
+        p = os.path.join(cat_root, c[0], "index.html")
+        if not os.path.isfile(p) or os.path.getsize(p) < 4000:
+            cat_bad.append(c[0])
+            continue
+        txt = open(p, encoding="utf-8").read()
+        need = ("<title>", 'name="description"', 'property="og:title"', 'property="og:description"', 'property="og:image"',
+                'rel="canonical"', "/ko-kr/c/", "custom/index.html?cat=", "/brand/", 'application/ld+json', 'class="chip"')
+        if not all(x in txt for x in need):
+            cat_bad.append(c[0])
+    v9s["cat_bad"] = cat_bad[:10]
+    check(not cat_bad, "v9 static: every category page has title/description/OG/canonical/JSON-LD, GenRank field link, brand + custom links", cat_bad[:5])
+    slug_of = {n[0]: (n[1] or n[0]) for n in nodes}
+    sample_urls = [base + "custom/index.html", base + "brands/index.html", base + "categories/index.html",
+                   base + "brand/" + _v9q(slug_of["하나은행"]) + "/", base + "brand/" + _v9q(slug_of["DB손해보험"]) + "/",
+                   base + "brand/" + _v9q(slug_of["Häagen-Dazs"]) + "/", base + "brand/" + _v9q(slug_of["ChatGPT"]) + "/",
+                   base + "brand/" + _v9q(slug_of["DALL·E"]) + "/",
+                   base + "category/services-financial-banks/", base + "category/products-food-frozen/"]
+    v9s["http"] = {}
+    for u in sample_urls:
+        st = http_status(u)
+        v9s["http"][u.replace(base, "")] = st
+        report["links_checked"] += 1
+        if st != 200:
+            report["links_broken"].append({"url": u, "status": st})
+    check(all(s == 200 for s in v9s["http"].values()),
+          "v9 static: custom/brands/categories + sample brand & category pages return 200 over HTTP", v9s["http"])
+    sm_txt = fetch(urljoin(base, "sitemap.xml"))
+    locs = set(re.findall(r"<loc>([^<]+)</loc>", sm_txt))
+    canon_base = "https://yjspheal.github.io/ai-chain-puzzle/"
+    exp_brand = {canon_base + "brand/" + _v9q(nd[1] or nd[0]) + "/" for nd in nodes}
+    exp_cat = {canon_base + "category/" + _v9q(c[0]) + "/" for c in cats}
+    v9s["sitemap_total"] = len(locs)
+    v9s["sitemap_missing_brand"] = len(exp_brand - locs)
+    v9s["sitemap_missing_cat"] = len(exp_cat - locs)
+    check(len(locs) >= len(nodes) + len(cats) + 25 and not (exp_brand - locs) and not (exp_cat - locs),
+          "v9 static: sitemap.xml lists every brand and category page",
+          {"locs": len(locs), "missing_brand": len(exp_brand - locs), "missing_cat": len(exp_cat - locs)})
+    v9s["index_checks"] = {
+        "custom_section": all(x in idx_html for x in ('id="custom-path"', 'id="fp-from"', 'id="fp-to"', 'id="fp-cat"', 'id="fp-quick"', 'id="fp-result"', 'id="top-custom-link"', "내 브랜드 경로 확인하기")),
+        "cat_options": idx_html.count("<option value=") >= 45,
+        "persona": "주간 마케팅 회의 10분 전" in idx_html and "3분" in idx_html,
+        "cat_links": "category/services-financial-banks/" in idx_html and idx_html.count('class="cat-card"') == 45,
+        "brand_links": idx_html.count('class="brand-card"') == 24 and idx_html.count('href="brand/') >= 24 and "brands/index.html" in idx_html,
+        "cat_and_brand_sections": 'id="categories"' in idx_html and 'id="brands"' in idx_html,
+    }
+    p01_start_slug = (nodes[p01["start"]][1] or nodes[p01["start"]][0])
+    p01_end_slug = (nodes[p01["end"]][1] or nodes[p01["end"]][0])
+    v9s["p01_checks"] = {
+        "brand_links": ("brand/" + _v9q(p01_start_slug) + "/") in p01_html and ("brand/" + _v9q(p01_end_slug) + "/") in p01_html,
+        "category_links": "category/services-financial-banks/" in p01_html and "category/services-financial-insurance/" in p01_html,
+    }
+    cp_txt = fetch(urljoin(base, "custom/index.html"))
+    v9s["custom_page_checks"] = {
+        "form": all(x in cp_txt for x in ('id="fp-from"', 'id="fp-to"', 'id="fp-cat"', 'id="game"', "cp-placeholder")),
+        "canonical": 'rel="canonical"' in cp_txt and "custom/" in cp_txt,
+        "og": 'property="og:image"' in cp_txt and 'name="description"' in cp_txt,
+        "persona": "주간 마케팅 회의 10분 전" in cp_txt,
+    }
+    v9s["about_checks"] = all(x in about_html for x in ("내 브랜드 경로 확인하기", "브랜드별 페이지와 분야별 페이지", "다시 불러오기", "/brand/{slug}/", "/category/{key}/", "검색 결과가 없으면"))
+    v9s["appjs_v9"] = all(x in appjs_txt for x in ("function showUnreachable", "function nearestHub", "function altGoals", "function startFreeFromInputs",
+                                                    "function prefillCustomForm", "na-start-brand-page", "na-alt-btn", 'data-action="alt-goal"', "s-empty",
+                                                    "다시 불러오기", "function openFreePanel", "function renderQuickChips"))
+    v9s["css_v9"] = all(x in css_txt for x in (".cp-intro", ".cp-alt", ".cat-grid", ".brand-grid", ".bn-list", ".na-alt-btn", ".s-empty", ".btn-cp-top", ".brand-stats"))
+    readme_all = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+    readme_top = readme_all[:6000]
+    v9s["readme_top_checks"] = {
+        "run_command": "python3 scripts/fetch_genrank.py" in readme_top,
+        "api_paths": all(x in readme_top for x in ("/api/v2", "/runs", "/categories", "/questions/results")),
+        "error_summary": "다시 불러오기" in readme_top and ("빈 결과" in readme_top or "비어 있" in readme_top) and ("Retry-After" in readme_top or "재시도" in readme_top),
+        "persona": "주간 마케팅 회의 10분 전" in readme_top and "내 브랜드 경로 확인하기" in readme_top,
+    }
+    for k, v in v9s["index_checks"].items():
+        check(v, "v9 static home: " + k)
+    for k, v in v9s["p01_checks"].items():
+        check(v, "v9 static p01: " + k)
+    for k, v in v9s["custom_page_checks"].items():
+        check(v, "v9 static custom page: " + k)
+    check(v9s["about_checks"], "v9 static about: custom path, brand/category pages, error/retry copy")
+    check(v9s["appjs_v9"], "v9 app.js: custom path, hub guidance, alt goal, brand page links, empty search, retry")
+    check(v9s["css_v9"], "v9 style.css: custom path, category/brand hubs, brand page, alt goal styles")
+    for k, v in v9s["readme_top_checks"].items():
+        check(v, "v9 README top (first 6,000 chars): " + k)
+    report["v9_static"] = v9s
 
     # ---------- internal link check ----------
     pages = ["index.html", "puzzles/index.html", "facts/index.html", "about/index.html"] + \

@@ -2,9 +2,13 @@
 """Static site generator: data/*.json -> docs/**
 
 Pages
-  /                       오늘의 퍼즐 + 전체 퍼즐 목록 + 그래프 사실 미리보기
+  /                       오늘의 퍼즐 + 내 브랜드 경로 확인하기 + 최단 연결 6가지 + 분야/브랜드 허브
   /puzzles/               퍼즐 목록
   /puzzles/{id}/          퍼즐 하나 (고유 title/description/OG/canonical)
+  /custom/                내 브랜드 경로 확인하기 (출발/도착 브랜드 선택, 분야 필터, 허브/대안 경로)
+  /brand/{slug}/          브랜드별 정적 페이지 (2,681개)
+  /category/{key}/        분야별 정적 페이지 (45개)
+  /brands/, /categories/  브랜드/분야 목록 페이지
   /facts/                 데이터에서 찾은 사실 6개
   /about/                 규칙, 데이터 구조, API 경로, 한계, 라이선스
   /404.html, /robots.txt, /sitemap.xml, /og-image.png, /favicon.svg
@@ -97,6 +101,37 @@ def site_text(s):
     the real name while generated HTML/JS/CSS files never contain the middle dot character.
     """
     return esc(s).replace("·", "&#183;")
+
+
+def node_slug(nd):
+    return nd[1] or nd[0]
+
+
+def has_batchim(name):
+    s = str(name or "").strip()[-1:]
+    if not s:
+        return False
+    c = ord(s)
+    if 0xAC00 <= c <= 0xD7A3:
+        return (c - 0xAC00) % 28 != 0
+    if s.isdigit():
+        return int(s) in (0, 1, 3, 6, 7, 8)
+    if s.isalpha() and s.isascii():
+        return s.lower() in "bcdfgklmnpqrstxz"
+    return False
+
+
+def josa(name, with_b, without_b):
+    return str(name) + (with_b if has_batchim(name) else without_b)
+
+
+def brand_path_abs(slug):
+    """Site-root-relative URL path of a brand page (percent-encoded for href/canonical)."""
+    return "brand/" + quote(str(slug), safe="") + "/"
+
+
+def category_path_abs(key):
+    return "category/" + quote(str(key), safe="") + "/"
 
 
 # ---------------------------------------------------------------------------
@@ -285,25 +320,27 @@ def head(title, desc, canonical_path, base, jsonld=None):
     canonical = SITE_URL + canonical_path
     ld = ""
     if jsonld:
-        ld = '<script type="application/ld+json">' + json.dumps(jsonld, ensure_ascii=False) + "</script>\n"
+        ld = ('<script type="application/ld+json">'
+              + json.dumps(jsonld, ensure_ascii=False).replace("<", "\\u003c").replace("·", "\\u00b7")
+              + "</script>\n")
     return (
         '<!DOCTYPE html>\n<html lang="ko">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        '<title>' + esc(title) + '</title>\n'
-        '<meta name="description" content="' + esc(desc) + '">\n'
+        '<title>' + site_text(title) + '</title>\n'
+        '<meta name="description" content="' + site_text(desc) + '">\n'
         '<link rel="canonical" href="' + esc(canonical) + '">\n'
         '<meta property="og:type" content="website">\n'
         '<meta property="og:site_name" content="' + SITE_NAME + '">\n'
-        '<meta property="og:title" content="' + esc(title) + '">\n'
-        '<meta property="og:description" content="' + esc(desc) + '">\n'
+        '<meta property="og:title" content="' + site_text(title) + '">\n'
+        '<meta property="og:description" content="' + site_text(desc) + '">\n'
         '<meta property="og:image" content="' + OG_IMAGE_URL + '">\n'
         '<meta property="og:image:width" content="1200">\n'
         '<meta property="og:image:height" content="630">\n'
         '<meta property="og:url" content="' + esc(canonical) + '">\n'
         '<meta property="og:locale" content="ko_KR">\n'
         '<meta name="twitter:card" content="summary_large_image">\n'
-        '<meta name="twitter:title" content="' + esc(title) + '">\n'
-        '<meta name="twitter:description" content="' + esc(desc) + '">\n'
+        '<meta name="twitter:title" content="' + site_text(title) + '">\n'
+        '<meta name="twitter:description" content="' + site_text(desc) + '">\n'
         '<meta name="twitter:image" content="' + OG_IMAGE_URL + '">\n'
         '<meta name="theme-color" content="#0F766E">\n'
         '<link rel="icon" href="' + base + 'favicon.svg" type="image/svg+xml">\n'
@@ -1056,7 +1093,506 @@ def tutorial_open_button_html():
             'aria-haspopup="dialog" aria-controls="tutorial">놀이 방법</button>\n')
 
 
-def build_home(graph, puzzles, facts, meta, evidence):
+# ---------------------------------------------------------------------------
+# v9: brand & category static pages, custom path builder, internal link hubs
+# ---------------------------------------------------------------------------
+PERSONA_LINE = ("주간 마케팅 회의 10분 전, AI 답변에서 내 브랜드가 어떤 경쟁 브랜드와 함께 묶이는지 확인하는 브랜드 담당자를 위한 퍼즐입니다.")
+CUSTOM_INTRO = ("회의 10분 전, 출발에 내 브랜드를 넣고 도착에 비교할 브랜드를 고르세요. 이번 주 데이터에서 두 브랜드가 실제로 이어지는지 계산해 최단 경로를 바로 한 판으로 열어 줍니다. "
+                "이어지지 않으면 가장 가까운 허브 브랜드와 대안 경로를 안내합니다.")
+
+
+class SiteCtx:
+    """Precomputed lookups shared by the brand / category / custom page builders."""
+
+    def __init__(self, graph, puzzles, facts, meta, evidence):
+        self.graph = graph
+        self.puzzles = puzzles
+        self.facts = facts
+        self.meta = meta
+        self.evidence = evidence
+        self.nodes = graph["nodes"]
+        self.cats = graph["cats"]
+        self.questions = graph["questions"]
+        self.models = graph["models"]
+        n = len(self.nodes)
+        self.adj = [[] for _ in range(n)]
+        self.kind = {}
+        for a, b, k in graph["edges"]:
+            self.adj[a].append(b)
+            self.adj[b].append(a)
+            self.kind[(min(a, b), max(a, b))] = k
+        self.evmap = evidence.get("e", {})
+        self.urls = evidence.get("urls", [])
+        self.deg = [len(x) for x in self.adj]
+        self.by_name = {}
+        for i, nd in enumerate(self.nodes):
+            self.by_name.setdefault(nd[0], i)
+        self.by_cat = {c: [] for c in range(len(self.cats))}
+        for i, nd in enumerate(self.nodes):
+            self.by_cat.setdefault(nd[2], []).append(i)
+        for c in self.by_cat:
+            self.by_cat[c].sort(key=lambda i: (self.nodes[i][5] if self.nodes[i][5] is not None else 999,
+                                               -self.nodes[i][4], self.nodes[i][0]))
+        self.questions_by_cat = {c: [] for c in range(len(self.cats))}
+        for qi, q in enumerate(self.questions):
+            self.questions_by_cat.setdefault(q[2], []).append(qi)
+        self.puzzles_by_node = {}
+        for pz in puzzles["puzzles"]:
+            for i in pz["path"]:
+                self.puzzles_by_node.setdefault(i, []).append(pz)
+        self.puzzles_by_cat = {c: [] for c in range(len(self.cats))}
+        for pz in puzzles["puzzles"]:
+            for c in (pz["start_cat"], pz["end_cat"]):
+                lst = self.puzzles_by_cat.setdefault(c, [])
+                if pz not in lst:
+                    lst.append(pz)
+        self.edges_by_cat = {c: [] for c in range(len(self.cats))}
+        for (a, b), k in self.kind.items():
+            for c in sorted(set(self.nodes[a][3]) & set(self.nodes[b][3])):
+                self.edges_by_cat.setdefault(c, []).append((a, b, k))
+        for c in self.edges_by_cat:
+            self.edges_by_cat[c].sort(key=lambda t: (-self.edge_strength(t[0], t[1]),
+                                                     -self.nodes[t[0]][4] - self.nodes[t[1]][4],
+                                                     self.nodes[t[0]][0], self.nodes[t[1]][0]))
+        self.top_brands = sorted(range(n), key=lambda i: (-self.nodes[i][4], -self.deg[i], self.nodes[i][0]))
+
+    def edge_strength(self, a, b):
+        ev = self.evmap.get("%d-%d" % (min(a, b), max(a, b))) or [[], []]
+        return len(ev[0] or []) + len(ev[1] or [])
+
+    def edge_relation(self, a, b):
+        key = (min(a, b), max(a, b))
+        k = self.kind.get(key, 0)
+        ev = self.evmap.get("%d-%d" % key) or [[], []]
+        A, B = ev[0] or [], ev[1] or []
+        domain = ""
+        for r in B[:1]:
+            if 0 <= r[4] < len(self.urls):
+                u = self.urls[r[4]]
+                domain = u[2] or u[1] or u[0]
+        badges = []
+        if k & 1:
+            badges.append({"text": "AI 답변에 함께 언급", "src": False})
+        if k & 2:
+            badges.append({"text": "같은 출처 사이트 인용" + (" (" + domain + ")" if domain else ""), "src": True})
+        qi = None
+        if A:
+            qi = A[0][0]
+        elif B:
+            qi = B[0][0]
+        q = None
+        if qi is not None and 0 <= qi < len(self.questions):
+            qn = self.questions[qi]
+            q = {"text": qn[1], "url": q_url(qn)}
+        return {"kind": k, "badges": badges, "domain": domain, "question": q, "strength": len(A) + len(B)}
+
+
+def _badge_spans(badges):
+    return "".join(
+        '<span class="rel-badge' + (' rel-badge-src' if b["src"] else '') + '">' + site_text(b["text"]) + '</span>'
+        for b in badges)
+
+
+def custom_path_form_html(graph):
+    cats = graph["cats"]
+    opts = "".join('<option value="' + esc(c[0]) + '">' + site_text(c[1]) + '</option>' for c in cats)
+    return (
+        '<div class="cp-form" id="cp-form" role="group" aria-label="출발 브랜드와 도착 브랜드 고르기">\n'
+        '<div class="free-fields">\n'
+        '<div class="fp-field"><label for="fp-from">출발 브랜드</label>'
+        '<input id="fp-from" type="text" autocomplete="off" placeholder="예: 하나은행" aria-describedby="fp-msg">'
+        '<div class="fp-suggest" id="fp-from-list" hidden></div></div>\n'
+        '<div class="fp-field"><label for="fp-to">도착 브랜드</label>'
+        '<input id="fp-to" type="text" autocomplete="off" placeholder="예: DB손해보험" aria-describedby="fp-msg">'
+        '<div class="fp-suggest" id="fp-to-list" hidden></div></div>\n'
+        '<button type="button" class="btn btn-primary" id="fp-go" data-action="fp-start">경로 확인하고 한 판 풀기</button>\n'
+        '</div>\n'
+        '<div class="cp-filters">\n'
+        '<div class="cp-cat-field"><label for="fp-cat">분야로 좁히기</label>'
+        '<select id="fp-cat"><option value="">전체 분야 (' + str(len(cats)) + '개)</option>' + opts + '</select></div>\n'
+        '<button type="button" class="btn btn-sm" data-action="fp-random">아무 두 브랜드</button>\n'
+        '</div>\n'
+        '</div>\n'
+        '<div class="free-msg" id="fp-msg" role="status"></div>\n'
+        '<div class="cp-quick" id="fp-quick" aria-label="빠른 선택"></div>\n'
+        '<div class="cp-result" id="fp-result" hidden></div>\n'
+    )
+
+
+def custom_path_section_html(graph, base, page_key="home"):
+    more = ('<a href="' + base + 'custom/index.html">전용 페이지에서 크게 보기 →</a>') if page_key != "custom" else ''
+    return (
+        '<section class="section custom-path" id="custom-path" aria-labelledby="custom-title">\n'
+        '<div class="section-head"><h2 id="custom-title">내 브랜드 경로 확인하기</h2>' + more + '</div>\n'
+        '<p class="cp-intro">' + site_text(CUSTOM_INTRO) + '</p>\n'
+        '<div class="free-panel cp-panel">\n' + custom_path_form_html(graph) + '</div>\n'
+        '</section>\n'
+    )
+
+
+def categories_section_html(ctx, base):
+    cards = []
+    for cidx, c in enumerate(ctx.cats):
+        key, name = c[0], c[1]
+        n_brands = len(ctx.by_cat.get(cidx, []))
+        n_q = len(ctx.questions_by_cat.get(cidx, []))
+        cards.append(
+            '<a class="cat-card" href="' + base + category_path_abs(key) + '">'
+            '<span class="cc-name">' + site_text(name) + '</span>'
+            '<span class="cc-meta">브랜드 ' + str(n_brands) + '개 / 질문 ' + str(n_q) + '개</span></a>')
+    return (
+        '<section class="section" id="categories" aria-labelledby="categories-title">\n'
+        '<div class="section-head"><h2 id="categories-title">분야별로 보기</h2>'
+        '<a href="' + base + 'categories/index.html">분야 페이지 ' + str(len(ctx.cats)) + '개 →</a></div>\n'
+        '<p class="conn-intro">분야마다 따로 열리는 페이지에서 그 분야의 브랜드, 질문, 자주 이어진 연결을 봅니다. 분야 이름을 누르면 분야 페이지로 갑니다.</p>\n'
+        '<div class="cat-grid">' + "".join(cards) + '</div>\n'
+        '</section>\n'
+    )
+
+
+def brands_section_html(ctx, base, limit=24):
+    items = []
+    for i in ctx.top_brands[:limit]:
+        nd = ctx.nodes[i]
+        items.append(
+            '<a class="brand-card" href="' + base + brand_path_abs(node_slug(nd)) + '">'
+            '<span class="bc-name">' + site_text(nd[0]) + '</span>'
+            '<span class="bc-meta">' + site_text(short_cat_name(ctx.cats[nd[2]][1])) + ' / AI 답변 '
+            + str(nd[4]) + '개</span></a>')
+    return (
+        '<section class="section" id="brands" aria-labelledby="brands-title">\n'
+        '<div class="section-head"><h2 id="brands-title">브랜드별로 보기</h2>'
+        '<a href="' + base + 'brands/index.html">전체 브랜드 ' + num(len(ctx.nodes)) + '개 →</a></div>\n'
+        '<p class="conn-intro">이번 주 AI 답변에서 이름이 많이 오른 브랜드입니다. 브랜드 이름을 누르면 그 브랜드만 따로 정리한 페이지로 갑니다.</p>\n'
+        '<div class="brand-grid">' + "".join(items) + '</div>\n'
+        '</section>\n'
+    )
+
+
+def build_brand_page(ctx, idx):
+    nd = ctx.nodes[idx]
+    name, _slab, cat, cats, mentions, rk = nd
+    slug = node_slug(nd)
+    base = "../../"
+    cat_name = ctx.cats[cat][1]
+    cat_key = ctx.cats[cat][0]
+    deg = ctx.deg[idx]
+    self_path = brand_path_abs(slug)
+    nbrs = [(o, ctx.edge_relation(idx, o)) for o in ctx.adj[idx]]
+    nbrs.sort(key=lambda t: (-t[1]["strength"], -ctx.nodes[t[0]][4], ctx.nodes[t[0]][0]))
+    top_nbrs = nbrs[:12]
+
+    nb_items = []
+    for o, rel in top_nbrs:
+        ond = ctx.nodes[o]
+        q = rel["question"]
+        nb_items.append(
+            '<li class="bn-item" data-node="' + str(o) + '">'
+            '<div class="bn-head">'
+            '<a class="bn-name" href="' + base + brand_path_abs(node_slug(ond)) + '">' + site_text(ond[0]) + '</a>'
+            '<span class="bn-cat">' + site_text(short_cat_name(ctx.cats[ond[2]][1])) + '</span>'
+            + _badge_spans(rel["badges"]) + '</div>'
+            + ('<a class="bn-q" href="' + esc(q["url"]) + '" target="_blank" rel="noopener">' + site_text(q["text"]) + '</a>' if q else '')
+            + '</li>')
+
+    siblings = [i for i in ctx.by_cat.get(cat, []) if i != idx][:12]
+    sibling_chips = "".join(
+        '<a class="chip" href="' + base + brand_path_abs(node_slug(ctx.nodes[i])) + '">' + site_text(ctx.nodes[i][0]) + '</a>'
+        for i in siblings)
+    other_cat_links = "".join(
+        '<a class="rel-pill" href="' + base + category_path_abs(ctx.cats[c][0]) + '">' + site_text(ctx.cats[c][1]) + '</a>'
+        for c in cats if c != cat)
+
+    pz_list = ctx.puzzles_by_node.get(idx, [])
+    if pz_list:
+        pz_title = "이 브랜드가 나오는 퍼즐 " + str(len(pz_list)) + "개"
+    else:
+        pz_list = ctx.puzzles_by_cat.get(cat, []) or ctx.puzzles["puzzles"][:3]
+        pz_title = "이 분야 퍼즐 " + str(len(pz_list)) + "개"
+    pz_html = "".join(puzzle_card(p, ctx.cats, base) for p in pz_list)
+
+    rank_txt = (str(rk) + "위") if rk is not None else "20위 밖"
+    nbr_names = ", ".join(ctx.nodes[o][0] for o, _ in top_nbrs[:3])
+    title = name + ": AI 답변 연결 " + str(deg) + "개, " + cat_name + " 분야 / AI 꼬리물기"
+    desc = (WEEK_LABEL + " (" + WEEK_START + ") GenRank.com AI 6곳 답변에서 " + str(mentions) + "개 답변에 이름이 오른 " + name
+            + ". " + cat_name + " 분야 순위 " + rank_txt + ", AI 답변에 함께 언급된 이웃 " + str(deg) + "개(" + nbr_names
+            + "). 이 브랜드에서 시작하는 최단 경로 퍼즐과 같은 분야 브랜드 페이지로 이어집니다.")
+    body = (
+        '<main class="wrap main">\n'
+        '<nav class="crumbs" aria-label="위치"><a href="' + base + 'index.html">오늘의 퍼즐</a><span class="sep">/</span>'
+        '<a href="' + base + 'brands/index.html">브랜드</a><span class="sep">/</span><span>' + site_text(name) + '</span></nav>\n'
+        '<section class="hero brand-hero">\n'
+        '<p class="eyebrow">브랜드 / ' + site_text(cat_name) + '</p>\n'
+        '<h1 class="hero-title">' + site_text(name) + '</h1>\n'
+        '<p class="hero-sub">' + WEEK_LABEL + ' (' + WEEK_START + ') GenRank.com AI 6곳 답변 ' + str(mentions)
+        + '개에서 이름이 오른 브랜드입니다. ' + site_text(cat_name) + ' 분야 순위 ' + rank_txt + ', 실제로 이어진 이웃 ' + str(deg) + '개.</p>\n'
+        '<dl class="brand-stats">'
+        '<div><dt>AI 답변 언급</dt><dd>' + str(mentions) + '개 답변</dd></div>'
+        '<div><dt>연결된 이웃</dt><dd>' + str(deg) + '개</dd></div>'
+        '<div><dt>GenRank 질문 분야</dt><dd>' + site_text(cat_name) + '</dd></div>'
+        '<div><dt>분야 순위</dt><dd>' + rank_txt + '</dd></div>'
+        '</dl>\n'
+        '<p class="brand-actions">'
+        '<a class="btn btn-primary" href="' + base + 'custom/index.html?from=' + quote(slug, safe="") + '">이 브랜드에서 경로 만들기</a>'
+        '<a class="btn" href="' + base + 'custom/index.html?to=' + quote(slug, safe="") + '">이 브랜드로 가는 경로 찾기</a>'
+        + ('<a class="btn" href="' + base + 'puzzles/' + pz_list[0]["id"] + '/">퍼즐 ' + pz_list[0]["id"] + ' 바로 풀기</a>' if pz_list else '')
+        + '<a class="btn btn-quiet" href="' + esc(e_url(nd)) + '" target="_blank" rel="noopener">GenRank.com 브랜드 페이지 ↗</a>'
+        '</p>\n'
+        '</section>\n'
+        '<section class="section" aria-labelledby="bn-title">\n'
+        '<div class="section-head"><h2 id="bn-title">AI 답변에 함께 언급된 이웃 ' + str(deg) + '개</h2></div>\n'
+        '<p class="conn-intro">' + site_text(josa(name, "과", "와")) + ' 실제로 이어진 이름 중 상위 ' + str(len(top_nbrs))
+        + '개입니다. 이름을 누르면 그 브랜드 페이지로, 질문을 누르면 GenRank.com 질문 원문으로 갑니다.</p>\n'
+        '<ol class="bn-list">' + "".join(nb_items) + '</ol>\n'
+        '</section>\n'
+        '<section class="section" aria-labelledby="sib-title">\n'
+        '<div class="section-head"><h2 id="sib-title">같은 분야 브랜드</h2>'
+        '<a href="' + base + category_path_abs(cat_key) + '">' + site_text(cat_name) + ' 분야 페이지 →</a></div>\n'
+        '<div class="chip-list">' + sibling_chips + '</div>\n'
+        '</section>\n'
+        '<section class="section" aria-labelledby="pz-title">\n'
+        '<div class="section-head"><h2 id="pz-title">' + pz_title + '</h2>'
+        '<a href="' + base + 'puzzles/index.html">퍼즐 목록 →</a></div>\n'
+        '<div class="puzzle-grid">' + pz_html + '</div>\n'
+        '</section>\n'
+        '<section class="section prose">\n'
+        '<h2>이 페이지의 데이터</h2>\n'
+        '<ul>'
+        '<li>GenRank.com 브랜드: <a href="' + esc(e_url(nd)) + '" target="_blank" rel="noopener">' + site_text(name) + '</a></li>'
+        '<li>GenRank.com 질문 분야: <a href="' + esc(c_url(ctx.cats, cat)) + '" target="_blank" rel="noopener">' + site_text(cat_name)
+        + '</a> / 이 사이트 분야 페이지: <a href="' + base + category_path_abs(cat_key) + '">' + site_text(cat_name) + '</a></li>'
+        + ('<li>함께 나온 다른 분야: ' + other_cat_links + '</li>' if other_cat_links else '')
+        + '<li>측정 주: ' + WEEK_LABEL + ' (' + WEEK_START + ') / 출처: GenRank.com / 방법론 v7.2</li>'
+        '</ul>\n'
+        '<p>GenRank 질문 분야는 이 이름이 나온 질문의 분류이며, 회사의 사업 분류가 아닙니다. AI가 더 자주, 함께 부른 이름은 품질이나 판매 순위가 아닙니다.</p>\n'
+        '<p>다른 브랜드와 이어 보려면 <a href="' + base + 'custom/index.html?from=' + quote(slug, safe="") + '">이 브랜드에서 경로 만들기</a> 또는 <a href="'
+        + base + 'custom/index.html?to=' + quote(slug, safe="") + '">이 브랜드로 가는 경로 찾기</a>를 누르세요.</p>\n'
+        '</section>\n'
+        '</main>\n'
+    )
+    jsonld = {
+        "@context": "https://schema.org", "@type": "WebPage",
+        "name": title, "description": desc, "url": SITE_URL + self_path,
+        "isPartOf": {"@type": "WebSite", "name": SITE_NAME, "url": SITE_URL},
+        "inLanguage": "ko",
+        "breadcrumb": {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "오늘의 퍼즐", "item": SITE_URL},
+                {"@type": "ListItem", "position": 2, "name": "브랜드", "item": SITE_URL + "brands/"},
+                {"@type": "ListItem", "position": 3, "name": name, "item": SITE_URL + self_path},
+            ],
+        },
+    }
+    return page(base=base, page_key="brands", puzzle_id="", title=title, desc=desc,
+                canonical_path=self_path, body=body, jsonld=jsonld)
+
+
+def build_brands_index(ctx):
+    base = "../"
+    parts = []
+    for cidx, c in enumerate(ctx.cats):
+        key, cname = c[0], c[1]
+        lst = ctx.by_cat.get(cidx, [])
+        chips = "".join(
+            '<a class="chip" href="' + base + brand_path_abs(node_slug(ctx.nodes[i])) + '">' + site_text(ctx.nodes[i][0])
+            + ' <span class="chip-n">' + str(ctx.nodes[i][4]) + '</span></a>' for i in lst[:30])
+        more = ('<p class="section-note">이 분야 브랜드는 모두 ' + str(len(lst)) + '개입니다. '
+                '<a href="' + base + category_path_abs(key) + '">' + site_text(cname) + ' 분야 페이지에서 더 보기 →</a></p>') if len(lst) > 30 else ''
+        parts.append(
+            '<section class="section brand-group">\n'
+            '<div class="section-head"><h2>' + site_text(cname) + '</h2>'
+            '<a href="' + base + category_path_abs(key) + '">분야 페이지 →</a></div>\n'
+            '<div class="chip-list">' + chips + '</div>' + more + '\n'
+            '</section>\n')
+    body = (
+        '<main class="wrap main">\n'
+        '<nav class="crumbs" aria-label="위치"><a href="' + base + 'index.html">오늘의 퍼즐</a><span class="sep">/</span><span>브랜드</span></nav>\n'
+        '<section class="hero">\n'
+        '<p class="eyebrow">브랜드별로 보기</p>\n'
+        '<h1 class="hero-title">브랜드 페이지 ' + num(len(ctx.nodes)) + '개</h1>\n'
+        '<p class="hero-sub">이번 주 GenRank.com 데이터에 나온 이름마다 따로 열리는 페이지입니다. 분야별로 묶었고, '
+        '이름을 누르면 그 브랜드의 AI 답변 연결과 이웃, 같은 분야 브랜드, 바로 풀 수 있는 퍼즐이 보입니다. '
+        '이름 옆 숫자는 AI 6곳 답변 중 그 이름이 오른 답변 수입니다.</p>\n'
+        '</section>\n'
+        + "".join(parts) +
+        '</main>\n'
+    )
+    title = "브랜드별로 보기: 브랜드 " + num(len(ctx.nodes)) + "개 / AI 꼬리물기"
+    desc = (WEEK_LABEL + " (" + WEEK_START + ") GenRank.com 데이터에 나온 브랜드 " + num(len(ctx.nodes))
+            + "개를 분야별로 정리한 목록. 브랜드마다 AI 답변에 함께 언급된 이웃과 최단 경로 퍼즐 페이지가 따로 있습니다.")
+    return page(base=base, page_key="brands", puzzle_id="", title=title, desc=desc,
+                canonical_path="brands/", body=body)
+
+
+def build_category_page(ctx, cidx):
+    c = ctx.cats[cidx]
+    key, name = c[0], c[1]
+    base = "../../"
+    self_path = category_path_abs(key)
+    brands = ctx.by_cat.get(cidx, [])
+    qs = ctx.questions_by_cat.get(cidx, [])
+    pz_list = ctx.puzzles_by_cat.get(cidx, [])
+    edges = ctx.edges_by_cat.get(cidx, [])[:8]
+
+    brand_chips = "".join(
+        '<a class="chip" href="' + base + brand_path_abs(node_slug(ctx.nodes[i])) + '">' + site_text(ctx.nodes[i][0])
+        + ' <span class="chip-n">' + str(ctx.nodes[i][4]) + '</span></a>' for i in brands)
+    q_items = "".join(
+        '<li><a href="' + esc(q_url(ctx.questions[qi])) + '" target="_blank" rel="noopener">'
+        + site_text(ctx.questions[qi][1]) + '</a></li>' for qi in qs)
+    edge_items = []
+    for a, b, _k in edges:
+        rel = ctx.edge_relation(a, b)
+        q = rel["question"]
+        edge_items.append(
+            '<li class="be-item">'
+            '<div class="bn-head">'
+            '<a class="bn-name" href="' + base + brand_path_abs(node_slug(ctx.nodes[a])) + '">' + site_text(ctx.nodes[a][0]) + '</a>'
+            '<span class="be-arrow" aria-hidden="true">↔</span>'
+            '<a class="bn-name" href="' + base + brand_path_abs(node_slug(ctx.nodes[b])) + '">' + site_text(ctx.nodes[b][0]) + '</a>'
+            + _badge_spans(rel["badges"]) + '</div>'
+            + ('<a class="bn-q" href="' + esc(q["url"]) + '" target="_blank" rel="noopener">' + site_text(q["text"]) + '</a>' if q else '')
+            + '</li>')
+    pz_html = "".join(puzzle_card(p, ctx.cats, base) for p in pz_list) if pz_list else (
+        '<p class="section-note">이 분야가 출발 또는 도착인 퍼즐은 아직 없습니다. '
+        '<a href="' + base + 'custom/index.html?cat=' + quote(key, safe="") + '">이 분야 브랜드로 직접 경로를 만들어 보세요.</a></p>')
+
+    title = name + " 분야 AI 답변 브랜드 " + str(len(brands)) + "개와 연결 지도 / AI 꼬리물기"
+    desc = (WEEK_LABEL + " (" + WEEK_START + ") GenRank.com 기준 " + name + " 분야 브랜드 " + str(len(brands))
+            + "개, 질문 " + str(len(qs)) + "개. AI 답변에 함께 언급된 연결과 최단 경로 퍼즐, 브랜드별 페이지로 이어집니다.")
+    body = (
+        '<main class="wrap main">\n'
+        '<nav class="crumbs" aria-label="위치"><a href="' + base + 'index.html">오늘의 퍼즐</a><span class="sep">/</span>'
+        '<a href="' + base + 'categories/index.html">분야</a><span class="sep">/</span><span>' + site_text(name) + '</span></nav>\n'
+        '<section class="hero">\n'
+        '<p class="eyebrow">분야 / ' + site_text(name) + '</p>\n'
+        '<h1 class="hero-title">' + site_text(name) + '</h1>\n'
+        '<p class="hero-sub">' + WEEK_LABEL + ' (' + WEEK_START + ') 기준: 브랜드 ' + str(len(brands)) + '개, 질문 ' + str(len(qs))
+        + '개, 퍼즐 ' + str(len(pz_list)) + '개. 이 분야 브랜드가 AI 답변에서 어떤 이름과 함께 묶이는지 확인하세요.</p>\n'
+        '<p class="brand-actions">'
+        '<a class="btn btn-primary" href="' + base + 'custom/index.html?cat=' + quote(key, safe="") + '">이 분야 브랜드로 경로 만들기</a>'
+        '<a class="btn btn-quiet" href="' + esc(c_url(ctx.cats, cidx)) + '" target="_blank" rel="noopener">GenRank.com ' + site_text(name) + ' 순위 ↗</a>'
+        '</p>\n'
+        '</section>\n'
+        '<section class="section" aria-labelledby="cb-title">\n'
+        '<div class="section-head"><h2 id="cb-title">이 분야 브랜드 ' + str(len(brands)) + '개</h2></div>\n'
+        '<div class="chip-list">' + brand_chips + '</div>\n'
+        '<p class="section-note">이름 옆 숫자는 이번 주 AI 6곳 답변 중 그 이름이 오른 답변 수입니다. 이름을 누르면 브랜드 페이지로 갑니다.</p>\n'
+        '</section>\n'
+        '<section class="section" aria-labelledby="ce-title">\n'
+        '<div class="section-head"><h2 id="ce-title">이 분야에서 자주 이어진 연결</h2></div>\n'
+        '<ol class="bn-list">' + "".join(edge_items) + '</ol>\n'
+        '</section>\n'
+        '<section class="section" aria-labelledby="cq-title">\n'
+        '<div class="section-head"><h2 id="cq-title">이 분야 질문 ' + str(len(qs)) + '개</h2></div>\n'
+        '<ul class="cat-questions">' + q_items + '</ul>\n'
+        '</section>\n'
+        '<section class="section" aria-labelledby="cpz-title">\n'
+        '<div class="section-head"><h2 id="cpz-title">이 분야 퍼즐</h2>'
+        '<a href="' + base + 'puzzles/index.html">퍼즐 목록 →</a></div>\n'
+        '<div class="puzzle-grid">' + pz_html + '</div>\n'
+        '</section>\n'
+        '<section class="section prose">\n'
+        '<h2>이 페이지의 데이터</h2>\n'
+        '<ul>'
+        '<li>GenRank.com 질문 분야: <a href="' + esc(c_url(ctx.cats, cidx)) + '" target="_blank" rel="noopener">' + site_text(name) + '</a></li>'
+        '<li>측정 주: ' + WEEK_LABEL + ' (' + WEEK_START + ') / 출처: GenRank.com / 방법론 v7.2</li>'
+        '</ul>\n'
+        '<p>분야는 GenRank.com 질문의 분류이며, 회사의 사업 분류가 아닙니다.</p>\n'
+        '</section>\n'
+        '</main>\n'
+    )
+    jsonld = {
+        "@context": "https://schema.org", "@type": "CollectionPage",
+        "name": title, "description": desc, "url": SITE_URL + self_path,
+        "isPartOf": {"@type": "WebSite", "name": SITE_NAME, "url": SITE_URL},
+        "inLanguage": "ko",
+        "breadcrumb": {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "오늘의 퍼즐", "item": SITE_URL},
+                {"@type": "ListItem", "position": 2, "name": "분야", "item": SITE_URL + "categories/"},
+                {"@type": "ListItem", "position": 3, "name": name, "item": SITE_URL + self_path},
+            ],
+        },
+    }
+    return page(base=base, page_key="categories", puzzle_id="", title=title, desc=desc,
+                canonical_path=self_path, body=body, jsonld=jsonld)
+
+
+def build_categories_index(ctx):
+    base = "../"
+    cards = []
+    for cidx, c in enumerate(ctx.cats):
+        key, name = c[0], c[1]
+        n_brands = len(ctx.by_cat.get(cidx, []))
+        n_q = len(ctx.questions_by_cat.get(cidx, []))
+        top = ", ".join(ctx.nodes[i][0] for i in ctx.by_cat.get(cidx, [])[:3])
+        cards.append(
+            '<a class="cat-card" href="' + base + category_path_abs(key) + '">'
+            '<span class="cc-name">' + site_text(name) + '</span>'
+            '<span class="cc-meta">브랜드 ' + str(n_brands) + '개 / 질문 ' + str(n_q) + '개</span>'
+            '<span class="cc-top">' + site_text(top) + '</span></a>')
+    body = (
+        '<main class="wrap main">\n'
+        '<nav class="crumbs" aria-label="위치"><a href="' + base + 'index.html">오늘의 퍼즐</a><span class="sep">/</span><span>분야</span></nav>\n'
+        '<section class="hero">\n'
+        '<p class="eyebrow">분야별로 보기</p>\n'
+        '<h1 class="hero-title">분야 페이지 ' + str(len(ctx.cats)) + '개</h1>\n'
+        '<p class="hero-sub">GenRank.com 질문 분야마다 따로 열리는 페이지입니다. 분야를 누르면 그 분야의 브랜드, 질문, '
+        '자주 이어진 연결, 이 분야 퍼즐을 볼 수 있습니다.</p>\n'
+        '</section>\n'
+        '<section class="section"><div class="cat-grid">' + "".join(cards) + '</div></section>\n'
+        '</main>\n'
+    )
+    title = "분야별로 보기: 분야 " + str(len(ctx.cats)) + "개 / AI 꼬리물기"
+    desc = (WEEK_LABEL + " (" + WEEK_START + ") GenRank.com 질문 분야 " + str(len(ctx.cats))
+            + "개를 분야마다 따로 정리한 목록. 분야별 브랜드, 질문, 연결, 퍼즐 페이지로 이어집니다.")
+    return page(base=base, page_key="categories", puzzle_id="", title=title, desc=desc,
+                canonical_path="categories/", body=body)
+
+
+def build_custom_page(ctx):
+    base = "../"
+    ex = ctx.puzzles["puzzles"][:5]
+    ex_html = "".join(
+        '<a class="chip" href="' + base + 'custom/index.html?from=' + quote(node_slug(ctx.nodes[p["start"]]), safe="")
+        + '&amp;to=' + quote(node_slug(ctx.nodes[p["end"]]), safe="") + '">'
+        + site_text(p["start_name"]) + ' → ' + site_text(p["end_name"]) + ' (' + str(p["steps"]) + '칸)</a>' for p in ex)
+    body = (
+        '<main class="wrap main">\n'
+        '<nav class="crumbs" aria-label="위치"><a href="' + base + 'index.html">오늘의 퍼즐</a><span class="sep">/</span><span>내 브랜드 경로 확인하기</span></nav>\n'
+        '<section class="hero">\n'
+        '<p class="eyebrow">직접 경로 만들기</p>\n'
+        '<h1 class="hero-title">내 브랜드 경로 확인하기</h1>\n'
+        '<p class="hero-sub">' + site_text(PERSONA_LINE) + ' 출발에 내 브랜드를, 도착에 비교할 브랜드를 넣으면 이번 주 데이터에서 실제로 이어진 최단 경로를 한 판으로 열어 줍니다.</p>\n'
+        '</section>\n'
+        + custom_path_section_html(ctx.graph, base, page_key="custom") +
+        '<section id="game" class="game play-board" aria-live="polite">\n'
+        '<div class="cp-placeholder"><h2>여기에 퍼즐이 열립니다</h2>'
+        '<p>위에서 출발 브랜드와 도착 브랜드를 고르고 <strong>경로 확인하고 한 판 풀기</strong>를 누르면 최단 경로 퍼즐이 이 자리에 열립니다.</p></div>\n'
+        '</section>\n'
+        '<section class="section">\n'
+        '<div class="section-head"><h2>이번 주 예시 경로</h2><a href="' + base + 'puzzles/index.html">퍼즐 목록 →</a></div>\n'
+        '<div class="chip-list">' + ex_html + '</div>\n'
+        '</section>\n'
+        '<section class="section prose">\n'
+        '<h2>이어지지 않을 때</h2>\n'
+        '<p>이번 주 데이터에서 두 브랜드가 한 연결망 안에 없으면, 출발 브랜드와 도착 브랜드 각각에서 가장 가까운 허브 브랜드를 찾아 대신 이어 볼 수 있는 경로를 버튼으로 안내합니다. 같은 출발 브랜드에서 다른 도착 브랜드를 골라 이어 볼 수도 있습니다.</p>\n'
+        '<h2>분야로 좁히기</h2>\n'
+        '<p>분야를 고르면 출발과 도착을 고를 때 그 분야 브랜드만 추천합니다. 분야마다 따로 열리는 페이지는 <a href="' + base + 'categories/index.html">분야별로 보기</a>에, 브랜드마다 따로 열리는 페이지는 <a href="' + base + 'brands/index.html">브랜드별로 보기</a>에 있습니다.</p>\n'
+        '</section>\n'
+        '</main>\n'
+    )
+    title = "내 브랜드 경로 확인하기: 두 브랜드를 골라 AI 답변 최단 경로 퍼즐 / AI 꼬리물기"
+    desc = ("주간 마케팅 회의 10분 전, 내 브랜드가 AI 답변에서 어떤 브랜드와 함께 묶이는지 확인하는 화면. 출발과 도착 브랜드를 골라 "
+            "최단 경로 퍼즐을 바로 풀고, 이어지지 않으면 가장 가까운 허브 브랜드와 대안 경로를 안내합니다. 측정 주 " + WEEK_LABEL + " (" + WEEK_START + "), 출처 GenRank.com.")
+    return page(base=base, page_key="custom", puzzle_id="", title=title, desc=desc,
+                canonical_path="custom/", body=body)
+
+
+def build_home(graph, puzzles, facts, meta, evidence, ctx):
     cats = graph["cats"]
     plist = puzzles["puzzles"]
     # 홈 첫 화면은 대표 퍼즐 p01(하나은행 → DB손해보험)로 고정한다.
@@ -1071,15 +1607,18 @@ def build_home(graph, puzzles, facts, meta, evidence):
         '<p class="eyebrow"><span id="hero-eyebrow-label">대표 퍼즐</span>'
         '<span class="eyebrow-sep">/</span>'
         '<span class="eyebrow-date" id="today-date">' + BUILD_DATE_KO + '</span></p>\n'
+        '<div class="topline-actions">'
+        '<a class="btn btn-primary btn-cp-top" id="top-custom-link" href="#custom-path" data-action="open-custom">내 브랜드 경로 확인하기</a>'
         + tutorial_open_button_html() +
         '</div>\n'
-        '<p class="intro-line" id="intro-line">내 브랜드가 AI 답변에서 어떤 말과 묶이는지, 매일 한 판씩 따라가 보세요. '
-        + site_text(today["start_name"]) + '에서 ' + site_text(today["end_name"])
-        + '까지, AI 6곳의 답변에 함께 나온 이름만 눌러 최단 ' + str(today["steps"]) + '칸 안에 도착하면 됩니다.</p>\n'
-        '<p class="intro-note" id="intro-note">AI 답변에 자기 브랜드나 관심 브랜드가 어떤 단어와 함께 나오는지 궁금할 때 씁니다. '
-        '매일 00시에 오늘의 퍼즐이 바뀌고, 매주 월요일 새 측정 주 데이터로 퍼즐 ' + str(len(plist))
-        + '개가 다시 만들어집니다. 푼 퍼즐과 연속 도전 일수는 이 브라우저에만 저장됩니다.</p>\n'
+        '</div>\n'
+        '<p class="intro-line" id="intro-line">' + site_text(PERSONA_LINE)
+        + ' 출발에 내 브랜드를, 도착에 비교할 브랜드를 넣으면 AI 6곳 답변에서 실제로 이어진 최단 경로를 3분 안에 한 판으로 따라가 볼 수 있습니다.</p>\n'
+        '<p class="intro-note" id="intro-note">지금 바로 아래 대표 퍼즐 ' + site_text(today["start_name"]) + ' → ' + site_text(today["end_name"])
+        + '(최단 ' + str(today["steps"]) + '칸)을 시작하거나, <strong>내 브랜드 경로 확인하기</strong>에서 내 브랜드를 출발로 넣어 보세요. '
+        '오늘의 퍼즐은 매일 00시에 바뀌고, 푼 퍼즐과 연속 도전 일수는 이 브라우저에만 저장됩니다.</p>\n'
         + static_game_html(today, graph, evidence) + '\n'
+        + custom_path_section_html(graph, "", page_key="home")
         + flow_guide_html()
     )
 
@@ -1092,25 +1631,28 @@ def build_home(graph, puzzles, facts, meta, evidence):
         '<a href="puzzles/index.html">퍼즐 목록 페이지 →</a></div>\n'
         '<div class="puzzle-grid">' + cards + '</div>\n'
         '<p class="section-note" style="margin-top:14px;font-size:14px;color:var(--muted)">'
-        '퍼즐을 다 풀면 결과 화면에서 <strong>임의의 두 단어 이어 보기</strong>로 아무 단어나 골라 이어 볼 수도 있습니다.</p>\n'
+        '퍼즐을 풀면 결과 화면의 <strong>다음 할 일</strong>에서 출발 브랜드의 브랜드 페이지로 가거나, '
+        '<strong>같은 출발에서 다른 도착 브랜드로 이어 풀기</strong>로 다른 경로를 바로 열 수 있습니다.</p>\n'
         '</section>\n'
     )
 
-    body = hero + conn_sec + plist_sec + '</main>\n'
+    body = (hero + conn_sec + plist_sec + categories_section_html(ctx, "") + brands_section_html(ctx, "")
+            + '</main>\n')
     if TUTORIAL:
         body += tutorial_modal_html(TUTORIAL, "home")
     jsonld = {
         "@context": "https://schema.org", "@type": "WebApplication",
         "name": SITE_NAME,
         "url": SITE_URL,
-        "description": "AI가 한 답변에서 함께 언급한 단어로 출발 단어에서 목표 단어까지 건너가는 데일리 퍼즐.",
+        "description": "주간 마케팅 회의 10분 전, AI 답변에서 내 브랜드가 어떤 경쟁 브랜드와 함께 묶이는지 확인하는 브랜드 담당자를 위한 퍼즐.",
         "applicationCategory": "Game", "operatingSystem": "Any",
         "inLanguage": "ko",
         "offers": {"@type": "Offer", "price": "0", "priceCurrency": "KRW"},
     }
     title = "AI 꼬리물기 / " + today["start_name"] + "에서 " + today["end_name"] + "까지, AI 답변 길찾기 퍼즐"
-    desc = ("출발 " + today["start_name"] + "에서 목표 " + today["end_name"]
-            + "까지, AI 6곳의 답변에서 실제로 연결된 이웃을 눌러 최소 " + str(today["steps"]) + "칸으로 잇는 오늘의 퍼즐. 측정 주 " + WEEK_LABEL + " (" + WEEK_START + "), 출처 GenRank.com.")
+    desc = ("주간 마케팅 회의 10분 전, AI 답변에서 내 브랜드가 어떤 브랜드와 함께 묶이는지 3분 안에 확인하는 퍼즐. 출발 "
+            + today["start_name"] + "에서 목표 " + today["end_name"]
+            + "까지, AI 6곳의 답변에서 실제로 연결된 이웃을 눌러 최소 " + str(today["steps"]) + "칸으로 잇습니다. 내 브랜드를 출발로 넣어 직접 경로를 만들 수도 있습니다. 측정 주 " + WEEK_LABEL + " (" + WEEK_START + "), 출처 GenRank.com.")
     return page(base="", page_key="home", puzzle_id="", title=title, desc=desc, canonical_path="",
                 body=body, jsonld=jsonld)
 
@@ -1125,6 +1667,11 @@ def build_puzzle_page(graph, puzzles, facts, meta, pz, idx, evidence):
     desc = (cats[pz["start_cat"]][1] + " 분야의 " + pz["start_name"] + "에서 " + cats[pz["end_cat"]][1] + " 분야의 "
             + pz["end_name"] + "까지, AI 6곳의 답변에서 실제로 연결된 이웃을 따라 최단 " + str(pz["steps"]) + "칸으로 잇는 꼬리물기 퍼즐. 측정 주 "
             + WEEK_LABEL + " (" + WEEK_START + "), 출처 GenRank.com.")
+    sn = graph["nodes"][pz["start"]]
+    en = graph["nodes"][pz["end"]]
+    path_brand_links = " → ".join(
+        '<a href="' + base + brand_path_abs(node_slug(graph["nodes"][i])) + '">' + site_text(graph["nodes"][i][0]) + '</a>'
+        for i in pz["path"])
     body = (
         '<main class="wrap main">\n'
         '<div class="topline">\n'
@@ -1137,12 +1684,15 @@ def build_puzzle_page(graph, puzzles, facts, meta, pz, idx, evidence):
         '<section class="section prose">\n'
         '<h2>이 퍼즐에 쓰인 데이터</h2>\n'
         '<ul>'
-        '<li>출발: <a href="' + e_url(graph["nodes"][pz["start"]]) + '" target="_blank" rel="noopener">GenRank.com '
-        + esc(pz["start_name"]) + '</a> / 분야 <a href="' + c_url(cats, pz["start_cat"]) + '" target="_blank" rel="noopener">'
-        + esc(cats[pz["start_cat"]][1]) + '</a></li>'
-        '<li>목표: <a href="' + e_url(graph["nodes"][pz["end"]]) + '" target="_blank" rel="noopener">GenRank.com '
-        + esc(pz["end_name"]) + '</a> / 분야 <a href="' + c_url(cats, pz["end_cat"]) + '" target="_blank" rel="noopener">'
-        + esc(cats[pz["end_cat"]][1]) + '</a></li>'
+        '<li>출발: <a href="' + base + brand_path_abs(node_slug(sn)) + '">' + site_text(pz["start_name"]) + ' 브랜드 페이지</a> / <a href="'
+        + e_url(sn) + '" target="_blank" rel="noopener">GenRank.com ' + esc(pz["start_name"]) + '</a> / 분야 <a href="'
+        + base + category_path_abs(cats[pz["start_cat"]][0]) + '">' + site_text(cats[pz["start_cat"]][1]) + '</a> (<a href="'
+        + c_url(cats, pz["start_cat"]) + '" target="_blank" rel="noopener">GenRank.com 순위</a>)</li>'
+        '<li>목표: <a href="' + base + brand_path_abs(node_slug(en)) + '">' + site_text(pz["end_name"]) + ' 브랜드 페이지</a> / <a href="'
+        + e_url(en) + '" target="_blank" rel="noopener">GenRank.com ' + esc(pz["end_name"]) + '</a> / 분야 <a href="'
+        + base + category_path_abs(cats[pz["end_cat"]][0]) + '">' + site_text(cats[pz["end_cat"]][1]) + '</a> (<a href="'
+        + c_url(cats, pz["end_cat"]) + '" target="_blank" rel="noopener">GenRank.com 순위</a>)</li>'
+        '<li>이 퍼즐의 경로(브랜드 페이지): ' + path_brand_links + '</li>'
         '<li>측정 주: ' + WEEK_LABEL + ' (' + WEEK_START + ') / 출처: GenRank.com / 방법론 v7.2</li>'
         '</ul>\n'
         '<h2>노는 법</h2>\n'
@@ -1309,7 +1859,20 @@ def build_about_page(graph, puzzles, facts, meta):
         '<h2>퍼즐을 푼 뒤 다음 할 일</h2>\n'
         '<p>목표에 닿거나 정답 보기를 누르면 결과 화면에 <strong>다음 할 일</strong> 카드가 붙습니다. '
         '경유한 브랜드의 GenRank.com 브랜드 페이지와 질문 분야 순위, <strong>내가 찾은 경로와 AI 최단 경로</strong>의 단계별 비교(칸마다 두 경로의 단어를 나란히 두고 각 단어를 GenRank.com 브랜드 페이지로 연결), '
-        '경로에 설린 질문 원문 링크, <strong>다음 퍼즐 바로 풀기</strong>, <strong>오늘의 퍼즐 결과 복사</strong>(공유용 텍스트), <strong>사실 근거 보러 가기</strong> 스크롤 이동을 제공합니다.</p>\n'
+        '경로에 쓰인 질문 원문 링크, <strong>출발 브랜드 페이지(/brand/{slug}/)로 가기</strong>, <strong>같은 출발에서 다른 도착 브랜드로 이어 풀기</strong> 버튼, '
+        '<strong>다음 퍼즐 바로 풀기</strong>, <strong>오늘의 퍼즐 결과 복사</strong>(공유용 텍스트), <strong>사실 근거 보러 가기</strong> 스크롤 이동을 제공합니다.</p>\n'
+        '<h2>내 브랜드 경로 확인하기 (직접 경로)</h2>\n'
+        '<p>홈 첫 화면 위쪽의 <strong>내 브랜드 경로 확인하기</strong>를 누르면 출발 브랜드와 도착 브랜드를 골라 직접 한 판을 만들 수 있습니다. '
+        '분야로 좁히기에서 분야를 고르면 그 분야 브랜드만 추천하고, 이름을 넣으면 추천 목록이 바로 뜰니다. '
+        '경로 확인하고 한 판 풀기를 누르면 이번 주 그래프에서 두 브랜드 사이 최단 경로를 BFS로 계산해 바로 퍼즐을 엽니다.</p>\n'
+        '<p>두 브랜드가 이번 주 데이터에서 이어지지 않으면, 출발 쪽과 도착 쪽 각각에서 가장 가까운 허브 브랜드와 같은 출발에서 이어지는 다른 도착 브랜드를 버튼으로 안내합니다. '
+        '검색 결과가 없거나 같은 브랜드일 때도 화면에 안내 문구를 보여 줍니다. 전용 주소는 <a href="' + base + 'custom/index.html">/custom/</a>입니다.</p>\n'
+        '<h2>브랜드별 페이지와 분야별 페이지</h2>\n'
+        '<p>브랜드마다 따로 열리는 페이지(<code>/brand/{slug}/</code>)와 분야마다 따로 열리는 페이지(<code>/category/{key}/</code>)를 이번 주 데이터로 모두 만듭니다. '
+        '브랜드 페이지에는 AI 답변에 함께 언급된 이웃과 관계 배지, 질문 링크, 같은 분야 브랜드, 바로 풀 수 있는 퍼즐, GenRank.com 브랜드와 질문 분야 링크가 들어 있습니다. '
+        '분야 페이지에는 그 분야 브랜드 전체, 질문, 자주 이어진 연결, 이 분야 퍼즐이 들어 있습니다. '
+        '모든 페이지가 고유한 제목, 설명, Open Graph, canonical 주소, JSON-LD를 갖고 sitemap.xml에 들어갑니다. '
+        '홈의 <a href="' + base + 'categories/index.html">분야별로 보기</a>와 <a href="' + base + 'brands/index.html">브랜드별로 보기</a>에서 모든 분야와 브랜드 페이지로 이어집니다.</p>\n'
         '<h2>출처와 라이선스</h2>\n'
         '<p>데이터 출처: <a href="' + GENRANK + '" rel="noopener">GenRank.com</a>. GenRank.com 이용약관 제3조에 따라 출처를 표시하고, '
         '인덱스 전체가 아니라 이 화면에 보여 주는 ' + str(c["categories"]) + '개 분야 ' + str(c["questions"]) + '개 질문의 결과만 사용합니다. '
@@ -1320,9 +1883,10 @@ def build_about_page(graph, puzzles, facts, meta):
         '화면의 게임은 <code>site/assets/app.js</code>가 <code>docs/data/*.json</code>을 읽어 동작합니다. '
         '글꼴은 Pretendard(오픈소스)이고, 코드는 <a href="' + GITHUB_URL + '" rel="noopener">GitHub 저장소</a>에 있습니다.</p>\n'
         '<h2>화면이 막혔을 때</h2>\n'
-        '<p>퍼즐 데이터를 불러오지 못하면 화면에 이유와 다시 시도 버튼이 나옵니다. 응답이 7초 넘게 느리면 느리다는 안내와 다시 시도 버튼이 함께 뜨고, 15초 안에 오지 않으면 오류 화면으로 바뀝니다. 주소의 퍼즐 번호가 바뀌었으면 오늘의 퍼즐 안내가 나오고, '
+        '<p>퍼즐 데이터를 불러오지 못하면 화면에 이유(시간 초과, HTTP 상태, JSON 오류, 네트워크)와 <strong>다시 불러오기</strong> 버튼이 나옵니다. 응답이 7초 넘게 느리면 느리다는 안내와 다시 시도 버튼이 함께 뜨고, 15초 안에 오지 않으면 오류 화면으로 바뀝니다. 주소의 퍼즐 번호가 바뀌었으면 오늘의 퍼즐 안내가 나오고, '
         '이어 갈 이웃이 없으면 한 칸 되돌리기를 안내합니다. 이동 횟수를 다 쓰면 게임 오버 카드에서 다시 도전하거나 최단 경로를 볼 수 있습니다. '
-        '퍼즐 데이터와 이번 주 퍼즐이 비어 있으면 목록 대신 안내 문구와 다시 불러오기 버튼을 보여 줍니다.</p>\n'
+        '퍼즐 데이터와 이번 주 퍼즐이 비어 있으면 목록 대신 안내 문구와 다시 불러오기 버튼을 보여 줍니다. '
+        '브랜드 검색 결과가 없으면 그렇다는 안내를 목록 자리에 보여 주고, 근거 파일을 불러오지 못하면 근거 다시 불러오기 버튼이 나옵니다.</p>\n'
         '</section>\n'
         '</main>\n'
     )
@@ -1517,22 +2081,41 @@ def main():
     write("favicon.svg", FAVICON)
 
     # pages
-    write("index.html", build_home(graph, puzzles, facts, meta, evidence))
+    ctx = SiteCtx(graph, puzzles, facts, meta, evidence)
+    write("index.html", build_home(graph, puzzles, facts, meta, evidence, ctx))
     write("puzzles/index.html", build_puzzles_index(graph, puzzles, facts, meta))
     for i, pz in enumerate(puzzles["puzzles"]):
         write("puzzles/" + pz["id"] + "/index.html", build_puzzle_page(graph, puzzles, facts, meta, pz, i, evidence))
     write("facts/index.html", build_facts_page(graph, puzzles, facts, meta))
     write("about/index.html", build_about_page(graph, puzzles, facts, meta))
+    write("custom/index.html", build_custom_page(ctx))
+    write("brands/index.html", build_brands_index(ctx))
+    write("categories/index.html", build_categories_index(ctx))
+    brand_urls = []
+    for idx, nd in enumerate(ctx.nodes):
+        slug_raw = node_slug(nd)
+        rel = brand_path_abs(slug_raw)
+        write("brand/" + slug_raw + "/index.html", build_brand_page(ctx, idx))
+        brand_urls.append(rel)
+    category_urls = []
+    for cidx, c in enumerate(ctx.cats):
+        rel = category_path_abs(c[0])
+        write("category/" + c[0] + "/index.html", build_category_page(ctx, cidx))
+        category_urls.append(rel)
     write("404.html", build_404())
 
     # robots & sitemap
     write("robots.txt", "User-agent: *\nAllow: /\n\nSitemap: " + SITE_URL + "sitemap.xml\n")
-    urls = [""] + ["puzzles/"] + ["puzzles/" + pz["id"] + "/" for pz in puzzles["puzzles"]] + ["facts/", "about/"]
+    base_urls = [""] + ["puzzles/"] + ["puzzles/" + pz["id"] + "/" for pz in puzzles["puzzles"]] + ["facts/", "about/", "custom/", "brands/", "categories/"]
     sm = ['<?xml version="1.0" encoding="UTF-8"?>',
           '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
-    for u in urls:
-        pr = "1.0" if u == "" else "0.8"
+    for u in base_urls:
+        pr = "1.0" if u == "" else ("0.7" if u in ("custom/", "brands/", "categories/") else "0.8")
         sm.append("  <url><loc>" + SITE_URL + u + "</loc><lastmod>" + BUILD_DATE + "</lastmod><changefreq>weekly</changefreq><priority>" + pr + "</priority></url>")
+    for u in category_urls:
+        sm.append("  <url><loc>" + SITE_URL + u + "</loc><lastmod>" + BUILD_DATE + "</lastmod><changefreq>weekly</changefreq><priority>0.7</priority></url>")
+    for u in brand_urls:
+        sm.append("  <url><loc>" + SITE_URL + u + "</loc><lastmod>" + BUILD_DATE + "</lastmod><changefreq>weekly</changefreq><priority>0.6</priority></url>")
     sm.append("</urlset>\n")
     write("sitemap.xml", "\n".join(sm))
 
@@ -1543,11 +2126,23 @@ def main():
     write(".nojekyll", "")
 
     # summary
-    print("docs pages:")
+    total_files = 0
+    total_bytes = 0
     for root, _, files in os.walk(DOCS):
-        for f in sorted(files):
+        for f in files:
             p = os.path.join(root, f)
-            print("  %-52s %8.1f KB" % (os.path.relpath(p, DOCS), os.path.getsize(p) / 1024))
+            total_files += 1
+            total_bytes += os.path.getsize(p)
+    print("docs pages:", total_files, "files, %.1f MB" % (total_bytes / 1024.0 / 1024.0))
+    print("brand pages:", len(brand_urls), "| category pages:", len(category_urls),
+          "| sitemap urls:", len(base_urls) + len(category_urls) + len(brand_urls))
+    for rel in ("index.html", "brands/index.html", "categories/index.html", "custom/index.html", "sitemap.xml"):
+        p = os.path.join(DOCS, rel)
+        print("  %-28s %8.1f KB" % (rel, os.path.getsize(p) / 1024))
+    for sample in (ctx.nodes[ctx.by_name["하나은행"]], ctx.nodes[ctx.by_name["Häagen-Dazs"]], ctx.nodes[ctx.by_name["ChatGPT"]]) if all(
+            k in ctx.by_name for k in ("하나은행", "Häagen-Dazs", "ChatGPT")) else ():
+        p = os.path.join(DOCS, "brand", node_slug(sample), "index.html")
+        print("  %-28s %8.1f KB" % ("brand/" + node_slug(sample) + "/", os.path.getsize(p) / 1024))
 
 
 if __name__ == "__main__":
