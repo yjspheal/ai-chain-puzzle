@@ -6,6 +6,58 @@
 - 저장소: https://github.com/yjspheal/ai-chain-puzzle
 - 데이터: [GenRank.com](https://www.genrank.com/ko-kr) API v2, 2026-52주(2026-12-20) 스냅샷. 저장소의 **`scripts/fetch_genrank.py`** 가 `https://www.genrank.com/api/v2` 를 직접 호출합니다.
 
+## 화면 (v10, 실제 저장소 `docs/screenshots/`, 모바일 390x844와 PC 1280x800)
+
+<p>
+  <img src="docs/screenshots/mobile_home.png" alt="모바일 홈 첫 화면 390x844: 오늘의 퍼즐 바와 랜덤 한 판, 대표 퍼즐 보드 8개 선택지" width="260">
+  <img src="docs/screenshots/mobile_surprise.png" alt="모바일 이번 주 가장 의외의 연결 390x844: 아이스크림에서 자동차 보험까지 3칸, 질문 원문과 AI 서비스, 인용 도메인" width="260">
+  <img src="docs/screenshots/mobile_result_next_actions.png" alt="모바일 결과 다음 할 일 390x844: 브랜드 페이지 링크와 단계별 경로 비교" width="260">
+</p>
+<p>
+  <img src="docs/screenshots/mobile_connections.png" alt="모바일 최단 연결 6가지 390x844" width="260">
+  <img src="docs/screenshots/mobile_brand_page.png" alt="모바일 브랜드 페이지 390x844: 하나은행의 AI 답변 이웃과 같은 분야 브랜드" width="260">
+  <img src="docs/screenshots/mobile_custom_path.png" alt="모바일 내 브랜드 경로 확인하기 390x844" width="260">
+</p>
+<p>
+  <img src="docs/screenshots/mobile_design.png" alt="모바일 디자인과 데이터 근거 페이지 390x844" width="260">
+  <img src="docs/screenshots/mobile_error_state.png" alt="모바일 오류 화면 390x844: 불러오지 못했습니다와 다시 불러오기" width="260">
+  <img src="docs/screenshots/mobile_empty_state.png" alt="모바일 빈 결과 화면 390x844" width="260">
+</p>
+<p>
+  <img src="docs/screenshots/desktop_home.png" alt="PC 홈 첫 화면 1280x800: 오늘의 퍼즐 바, 대표 퍼즐 보드, 아래 가장 의외의 연결" width="400">
+  <img src="docs/screenshots/desktop_surprise.png" alt="PC 이번 주 가장 의외의 연결 1280x800: 경로 4개, 칸별 질문과 AI 서비스, 같은 출처 kcsi.kmac.co.kr" width="400">
+</p>
+<p>
+  <img src="docs/screenshots/desktop_design.png" alt="PC 디자인과 데이터 근거 페이지 1280x800" width="400">
+  <img src="docs/screenshots/desktop_result_next_actions.png" alt="PC 결과 다음 할 일 1280x800" width="400">
+</p>
+<p>
+  <img src="docs/screenshots/desktop_connections.png" alt="PC 최단 연결 6가지 1280x800" width="400">
+  <img src="docs/screenshots/desktop_brand_page.png" alt="PC 브랜드 페이지 1280x800" width="400">
+</p>
+
+## 디자인 시스템 한눈에 보기 (배포 화면 `/design/`)
+
+| 항목 | 값 | 기준 |
+| --- | --- | --- |
+| 바탕 | `#FFFFFF` 순백 | 색 띠, 그림자, 그라데이션 없음 |
+| 보조면 | `#F6F7F9`, 놀이판 `#EEF6F5` | 영역은 `1px solid #E5E7EB` 테두리로 나눔, 놀이판은 `1.5px #CFE3DF` |
+| 포인트 색 | `#0F766E` 한 가지 | 선택과 도착에 `#F0FDFA` 바탕, `#99F6E4` 테두리 |
+| 경고 | `#B45309` / `#FEF3C7` | 남은 칸이 2칸 이하일 때만 |
+| 글꼴 | Pretendard, 자간 -0.02em | 숫자는 tabular-nums |
+| 글자 크기 | PC 제목 40px / 22px, 본문 16px. 모바일 퍼즐 제목 19px, 선택지 16px, 안내 12~14px | 모바일 390x844에서 선택지 8개가 첫 화면에 들어옴 |
+| 여백 | 4, 8, 12, 16, 24, 32, 56px | 8px 눈금만 사용 |
+| 터치 영역 | 선택지 56px, 주요 버튼 44px 이상 | 모바일 기준 |
+| 대비 | 본문 17.7:1, 보조 4.8:1, 포인트 5.5:1, 놀이판 태그 5.6:1 | WCAG AA 4.5:1 이상 |
+
+흔한 AI 디자인은 쓰지 않습니다: 보라와 파랑 그라데이션, 유리 효과(반투명 흐림), 그림자로 띄운 카드, 이모지 아이콘, 아이콘 3열 카드, 형용사 홍보 문구, 가운데 점 구분. 대신 단색 포인트, 1px 테두리, 활자 라벨, 실제 경로와 질문 원문, 빗금(/)과 줄바꿈만 씁니다.
+
+같은 표와 모바일 6장, PC 6장 캡처를 배포 사이트 **https://yjspheal.github.io/ai-chain-puzzle/design/** (`/design/`)에 정적으로 올려 두었습니다. 모든 페이지 아래 footer의 `디자인과 데이터 근거` 링크로도 들어옵니다.
+
+## 이번 주 가장 의외의 연결 (홈 상단)
+
+아이스크림 Häagen-Dazs(아이스크림 및 빙과)에서 삼성화재(보험)까지 3칸: `Häagen-Dazs → 월드콘 → 이케아 → 삼성화재`. 45개 분야 990쌍 가운데 4단계 안에 서로 이어지는 쌍은 30쌍뿐입니다. 마지막 다리는 '가성비 좋은 가구 브랜드는?'과 '자동차 보험에 가장 좋은 보험사는?' 답변(GPT-6 Luna)이 같은 출처 `kcsi.kmac.co.kr`를 함께 인용해서 생겼습니다. 1칸은 Google AI Overviews(가장 맛있는 아이스크림은?), 2칸은 Naver AI Briefing(가성비 좋은 아이스크림은?) 답변입니다. 홈 퍼즐 보드 바로 아래에 칸마다 질문 원문, 답한 AI 서비스, 인용 원문 발췌, 같은 출처 도메인, GenRank.com 링크와 함께 펼쳐 두었고 `p02` 퍼즐로 바로 풀 수 있습니다.
+
 ## 바로 실행하기
 
 ```bash
@@ -44,39 +96,37 @@ python3 -m http.server 8765 --directory docs
 | 빈 검색 (직접 경로) | "찾지 못했습니다. 분야를 전체 분야로 바꾸거나 다른 이름을 넣어 보세요." 안내를 목록 자리에 표시 |
 | 근거 로딩 실패 | 결과 화면에 **근거 다시 불러오기** 버튼 |
 
-## 화면 (v9 실제 저장소 `docs/screenshots/`)
+## 페이지마다 다른 메타 태그 (표본 5개)
+
+브랜드 2,681개, 분야 45개, 퍼즐 18개 페이지는 모두 고유한 `<title>`, `<meta name="description">`, `og:title`, `og:description`, `og:image`, `twitter:image`, `canonical`, JSON-LD를 갖습니다. 공유 그림은 빌더가 페이지마다 1200x630 PNG로 직접 그려 `docs/og/`에 두고(2,751장), 검증 스크립트가 전 페이지의 `og:image`가 겹치지 않는지와 파일 크기를 확인합니다.
+
+| 페이지 | title | description (앞부분) | og:image |
+| --- | --- | --- | --- |
+| [`/brand/하나은행/`](https://yjspheal.github.io/ai-chain-puzzle/brand/%ED%95%98%EB%82%98%EC%9D%80%ED%96%89/) | 하나은행: AI 답변 연결 14개, 은행 및 뱅킹 분야 / AI 꼬리물기 | 2026-52주 (2026-12-20) GenRank.com AI 6곳 답변에서 4개 답변에 이름이 오른 하나은행. 은행 및 뱅킹 분야 순위 5위, AI 답변에 함께 언급된 이웃 14개(신한은행, ...) | `og/brand/하나은행.png` |
+| [`/brand/häagen-dazs/`](https://yjspheal.github.io/ai-chain-puzzle/brand/h%C3%A4agen-dazs/) | Häagen-Dazs: AI 답변 연결 60개, 아이스크림 및 빙과 분야 / AI 꼬리물기 | 2026-52주 (2026-12-20) GenRank.com AI 6곳 답변에서 10개 답변에 이름이 오른 Häagen-Dazs. 아이스크림 및 빙과 분야 순위 1위, ... | `og/brand/häagen-dazs.png` |
+| [`/brand/chatgpt-2/`](https://yjspheal.github.io/ai-chain-puzzle/brand/chatgpt-2/) | ChatGPT: AI 답변 연결 31개, AI 어시스턴트 및 챗봇 분야 / AI 꼬리물기 | 2026-52주 (2026-12-20) GenRank.com AI 6곳 답변에서 21개 답변에 이름이 오른 ChatGPT. AI 어시스턴트 및 챗봇 분야 순위 1위, ... | `og/brand/chatgpt-2.png` |
+| [`/category/services-financial-banks/`](https://yjspheal.github.io/ai-chain-puzzle/category/services-financial-banks/) | 은행 및 뱅킹 분야 AI 답변 브랜드 33개와 연결 지도 / AI 꼬리물기 | 2026-52주 (2026-12-20) GenRank.com 기준 은행 및 뱅킹 분야 브랜드 33개, 질문 2개. AI 답변에 함께 언급된 연결과 최단 경로 퍼즐, 브랜드별 페이지로 이어집니다. | `og/category/services-financial-banks.png` |
+| [`/category/products-food-snacks/`](https://yjspheal.github.io/ai-chain-puzzle/category/products-food-snacks/) | 스낵 및 과자 분야 AI 답변 브랜드 105개와 연결 지도 / AI 꼬리물기 | 2026-52주 (2026-12-20) GenRank.com 기준 스낵 및 과자 분야 브랜드 105개, 질문 3개. AI 답변에 함께 언급된 연결과 최단 경로 퍼즐, 브랜드별 페이지로 이어집니다. | `og/category/products-food-snacks.png` |
+
+## v10에서 바뀐 점
+
+1. **디자인을 다시 다듬고 `/design/` 페이지로 근거를 펼쳤습니다.** 모바일 390x844에서 안내 글자를 12~14px로 키우고 행간을 1.55로 맞췄으며, 놀이판 분야 태그와 최단 칸 글자를 `#5B6B68`(흰 바탕 5.6:1, 놀이판 5.1:1)로 바꿔 작은 글자 대비를 WCAG AA 이상으로 올렸습니다. 조작 버튼(`← 뒤로`, `다시 시작`, `힌트`, `포기하고 정답 보기`)은 44px, 선택지는 56px, 첫 화면 진입 버튼은 36px로 키웠습니다. 같은 디자인 표와 화면 캡처를 `/design/`에 정적으로 두고 footer와 홈 아래에 `디자인과 데이터 근거` 링크를 넣었습니다.
+2. **페이지마다 공유 이미지(og:image)가 다릅니다.** 브랜드 2,681장, 분야 45장, 퍼즐 18장, 허브 7장을 1200x630 PNG로 `scripts/build_site.py`가 직접 그리고(2,751장) 각 페이지의 `og:image`, `twitter:image`, `og:image:alt`에 넣습니다. 검증 스크립트가 2,681개 브랜드 페이지와 45개 분야 페이지의 `og:image`가 모두 다르고 파일이 1200x630인지 확인합니다.
+3. **가장 의외의 연결을 홈 상단에 펼쳤습니다.** 아이스크림에서 자동차 보험까지 3칸(하겐다즈 → 월드콘 → 이케아 → 삼성화재)을 칸마다 질문 원문, 답한 AI 서비스(Google AI Overviews, Naver AI Briefing, GPT-6 Luna), 인용 원문 발췌, 같은 출처 도메인(kcsi.kmac.co.kr), GenRank.com 링크와 함께 보여 주고 `p02`로 바로 풀게 했습니다.
+4. **브랜드 담당자가 아니어도 다시 찾을 이유를 보강했습니다.** 오늘의 퍼즐 바에 `랜덤 한 판` 링크를, 퍼즐 목록에 `아무 퍼즐이나 한 판 뽑기` 버튼을 넣었습니다. 푼 퍼즐 수와 연속 도전 일수, 완료 표시는 그대로 이 브라우저에 저장됩니다.
+
+## 화면 캡처 전체 (v10, `docs/screenshots/`)
 
 <p>
-  <img src="docs/screenshots/mobile_home.png" alt="모바일 홈 첫 화면: 내 브랜드 경로 확인하기 버튼, 오늘의 퍼즐 바, 대표 퍼즐 보드 (390x844)" width="270">
-  <img src="docs/screenshots/mobile_custom_path.png" alt="모바일 내 브랜드 경로 확인하기: 출발/도착 브랜드 입력, 분야 선택, 추천 목록 (390x844)" width="270">
-  <img src="docs/screenshots/mobile_brand_page.png" alt="모바일 브랜드 페이지: 하나은행의 AI 답변 이웃과 같은 분야 브랜드 (390x844)" width="270">
+  <img src="docs/screenshots/desktop_custom_path.png" alt="PC 내 브랜드 경로 확인하기 1280x800" width="400">
+  <img src="docs/screenshots/desktop_error_state.png" alt="PC 오류 화면 1280x800: 불러오지 못했습니다와 다시 불러오기" width="400">
 </p>
 <p>
-  <img src="docs/screenshots/mobile_result_next_actions.png" alt="모바일 결과 화면 다음 할 일: 출발 브랜드 페이지, 다른 도착 브랜드 버튼, 단계별 경로 비교 (390x844)" width="270">
-  <img src="docs/screenshots/mobile_error_state.png" alt="모바일 오류 화면: 퍼즐 데이터를 불러오지 못했습니다와 다시 불러오기 버튼 (390x844)" width="270">
-  <img src="docs/screenshots/mobile_empty_state.png" alt="모바일 빈 결과 화면: 이번 주 데이터가 비어 있습니다와 다시 불러오기 버튼 (390x844)" width="270">
+  <img src="docs/screenshots/desktop_empty_state.png" alt="PC 빈 결과 화면 1280x800" width="400">
+  <img src="docs/screenshots/desktop_design_gallery.png" alt="PC 디자인 페이지 캡처 갤러리 1280x800" width="400">
 </p>
 
-<img src="docs/screenshots/desktop_home.png" alt="데스크톱 홈 첫 화면: 내 브랜드 경로 확인하기 버튼, 오늘의 퍼즐, 대표 퍼즐 보드 (1280x800)" width="820">
-
-<p>
-  <img src="docs/screenshots/desktop_custom_path.png" alt="데스크톱 내 브랜드 경로 확인하기: 출발 하나은행, 도착 DB손해보험을 고른 모습 (1280x800)" width="400">
-  <img src="docs/screenshots/desktop_brand_page.png" alt="데스크톱 브랜드 페이지: 하나은행의 AI 답변 이웃, 같은 분야 브랜드, 퍼즐 (1280x800)" width="400">
-</p>
-<p>
-  <img src="docs/screenshots/desktop_result_next_actions.png" alt="데스크톱 결과 화면 다음 할 일: 브랜드 페이지 링크, 다른 도착 브랜드로 이어 풀기, 단계별 경로 비교 (1280x800)" width="400">
-  <img src="docs/screenshots/desktop_error_state.png" alt="데스크톱 오류 화면: 퍼즐 데이터를 불러오지 못했습니다와 다시 불러오기 버튼 (1280x800)" width="400">
-</p>
-
-<p>
-  <img src="docs/screenshots/desktop_empty_state.png" alt="데스크톱 빈 결과 화면 (1280x800)" width="400">
-  <img src="docs/screenshots/desktop_connections.png" alt="데스크톱 데이터에서 찾은 최단 연결 6가지 (1280x800)" width="400">
-</p>
-<p>
-  <img src="docs/screenshots/mobile_connections.png" alt="모바일 데이터에서 찾은 최단 연결 6가지: 경로와 AI 답변 발췌 (390x844)" width="270">
-</p>
-
-## v9에서 바뀐 점
+## v9에서 바뀐 점 (이전)
 
 1. **사용자와 여는 순간을 정했습니다.** 주간 마케팅 회의 10분 전, 브랜드 담당자가 AI 답변에서 자기 브랜드가 어떤 경쟁·연관 브랜드와 함께 묶이는지 3분 안에 확인하고 한 판으로 검증하는 장면입니다. 홈 첫 화면 인트로, 메타 설명, 소개 페이지, 이 README 첫 문단이 같은 장면을 씁니다. 홈 첫 화면 위쪽에는 **내 브랜드 경로 확인하기** 버튼을 두어 설명을 읽지 않아도 바로 시작할 수 있습니다.
 2. **직접 경로 만들기(커스텀 퍼즐)를 넣었습니다.** 홈의 `내 브랜드 경로 확인하기` 영역과 전용 페이지 `/custom/` 에서 출발 브랜드와 도착 브랜드를 검색해 고르거나 분야로 좁히면, 이번 주 그래프에서 BFS 최단 경로를 계산해 바로 한 판을 엽니다. 두 브랜드가 이어지지 않으면 가장 가까운 허브 브랜드와 대안 경로 버튼(예: 하나은행 → 전북은행 2칸 풀기, 필립스 → 로보락 2칸 풀기)을 보여 줍니다.
@@ -131,7 +181,7 @@ p01의 각 단계는 `data/puzzles.json`과 `data/evidence.json`에 근거(질�
 
 | 주소 | 내용 |
 | --- | --- |
-| `/` | 오늘의 퍼즐 한 줄 바(날짜 시드 + 푼 퍼즐/연속 도전 기록), 대표 퍼즐 p01(하나은행 → DB손해보험) 바로 플레이. 첫 HTML에 출발/목표 단어, GenRank 원문 링크, 선택지 8칸이 정적으로 들어 있음. `데이터에서 찾은 최단 연결 6가지`(경로 + AI 답변 발췌 + GenRank 링크), `퍼즐을 풀면` 안내, 퍼즐 18개 목록 |
+| `/` | 오늘의 퍼즐 한 줄 바(날짜 시드 + 푼 퍼즐/연속 도전 기록 + `랜덤 한 판`), 대표 퍼즐 p01(하나은행 → DB손해보험) 바로 플레이. 첫 HTML에 출발/목표 단어, GenRank 원문 링크, 선택지 8칸이 정적으로 들어 있음. 보드 바로 아래 `이번 주 가장 의외의 연결`(아이스크림에서 자동차 보험까지 3칸), `내 브랜드 경로 확인하기`, `데이터에서 찾은 최단 연결 6가지`, `퍼즐을 풀면` 안내, 퍼즐 18개 목록, 디자인 근거 링크 |
 | `/puzzles/` | 퍼즐 목록 |
 | `/puzzles/{id}/` | 퍼즐별 고유 페이지 (18개). 첫 HTML에 그 퍼즐의 출발/도착 단어, GenRank 직링크, 선택지 8칸, `퍼즐을 풀면` 안내, 노는 법 |
 | `/facts/` | 데이터에서 찾은 사실 6개를 최단 연결 카드(경로, AI 답변 발췌, 같은 출처 비교, 실측 수치, GenRank 브랜드/질문/분야 링크)로 보여 주는 페이지 |
@@ -140,10 +190,12 @@ p01의 각 단계는 `data/puzzles.json`과 `data/evidence.json`에 근거(질�
 | `/category/{key}/` | 분야별 정적 페이지 45개. 분야 브랜드 전체, 질문, 자주 이어진 연결, 분야 퍼즐 |
 | `/brands/`, `/categories/` | 브랜드 2,681개와 분야 45개를 한데 모은 목록 페이지 |
 | `/about/` | 규칙, 데이터 구조, API 경로, 노이즈 필터, 한계, 라이선스 |
+| `/design/` | 디자인 시스템 표, 흔한 AI 디자인 배제 내역, 모바일 6장·PC 6장 화면 캡처, 데이터의 새 쓰임, 페이지별 메타 태그 표본, 검증 명령 |
+| `/og/brand/{slug}.png`, `/og/category/{key}.png`, `/og/puzzle/{pXX}.png`, `/og/page/{name}.png` | 페이지마다 다른 1200x630 공유 그림 2,751장. 빌더가 Pillow로 직접 그림 |
 | `/og-image.png` | 1200x630 공유 그림. `scripts/build_site.py`가 Pillow로 직접 그림 |
 | `/robots.txt`, `/sitemap.xml` | 검색 노출용. `noindex` 없음, 모든 페이지 첫 HTML에 본문 텍스트 포함 |
 
-페이지마다 고유 `<title>`, `<meta name="description">`, Open Graph(`og:title`, `og:description`, `og:image`, `og:url`), canonical, JSON-LD를 넣습니다.
+페이지마다 고유 `<title>`, `<meta name="description">`, Open Graph(`og:title`, `og:description`, `og:image`, `og:image:alt`, `og:url`), `twitter:image`, canonical, JSON-LD를 넣습니다. `og:image`는 페이지마다 다른 1200x630 PNG입니다.
 
 ### 데이터에서 찾은 최단 연결 6가지
 
@@ -253,14 +305,16 @@ python3 -m http.server 8765 --directory docs
 - 2026-12-24 8차 개편(v8): (1) 홈 맨 위 한 줄 바에 **오늘의 퍼즐**(날짜 시드로 18개 중 하나가 매일 00:00 KST에 바뀜)과 `localStorage` 기반 **푼 퍼즐 수 / 연속 도전 일수**를 넣었습니다. 홈 첫 화면 문구를 "내 브랜드가 AI 답변에서 어떤 말과 묶이는지, 매일 한 판씩 따라가 보세요"로 바꿨습니다. (2) 홈과 `/facts/`에 **데이터에서 찾은 최단 연결 6가지**(출발→경유→도착 경로, AI 답변 원문 발췌 `<mark>` 강조, 같은 출처 비교, GenRank 브랜드/질문/질문 분야 링크)를 정적 HTML로 펼쳤습니다. (3) 결과의 `다음 할 일`에 **단계별 경로 비교**(1칸씩 `내 경로` vs `AI 최단`, 단어마다 GenRank 브랜드 링크), **다음 퍼즐 바로 풀기**, **오늘의 퍼즐 결과 복사**, **사실 근거 보러 가기**를 추가했습니다. (4) 정적 HTML에 `퍼즐을 풀면` 안내를 넣어 JS 없이도 핵심 기능 흐름을 읽을 수 있게 했고, `docs/screenshots/`에 모바일·PC 화면을 커밋했습니다. (5) Häagen-Dazs의 한국어 표기(하겐다즈) 별칭을 스니펫 추출에만 보태 연결 카드에 AI 답변 원문 발췌가 보이게 했습니다.
 
 - 2026-12-25 9차 개편(v9): (1) 구체 사용자와 여는 순간(주간 마케팅 회의 10분 전 브랜드 담당자)을 홈 인트로, 메타, 소개, README에 통일하고 홈 첫 화면 위쪽에 **내 브랜드 경로 확인하기** 진입 버튼을 넣었습니다. (2) 직접 경로 만들기(커스텀 퍼즐)를 홈과 `/custom/` 전용 페이지에 넣었습니다. 출발/도착 브랜드 검색, 분야 필터, 즉시 플레이, 이어지지 않을 때 가장 가까운 허브 브랜드와 대안 경로 버튼을 안내합니다. (3) 브랜드 페이지 2,681개와 분야 페이지 45개, `/brands/`, `/categories/`를 정적 생성하고 각 페이지에 고유 title/description/OG/canonical/JSON-LD와 sitemap 수록을 넣었습니다. (4) 결과 화면 다음 할 일에 출발 브랜드 페이지 링크, 같은 출발에서 다른 도착 브랜드로 이어 풀기 버튼, 브랜드별 페이지 링크를 추가했습니다. (5) 로딩 실패/빈 그래프/빈 퍼즐/빈 검색 안내와 **다시 불러오기** 복구 동작을 넣고 요청 가로채기로 검증했습니다.
+- 2026-12-26 10차 개편(v10): (1) 흰 바탕·1px 테두리·`#0F766E`·Pretendard 원칙 위에서 모바일 390x844 조판을 다시 잡았습니다. 안내 글자 12~14px, 행간 1.55, 놀이판 분야 태그·최단 칸 `#5B6B68`, 선택지 56px, 조작 버튼 44px, 첫 화면 진입 버튼 36px. (2) `/design/` 페이지에 디자인 시스템 표, 흔한 AI 디자인 배제 표, 화면 캡처 12장, 페이지별 메타 태그 표본, 검증 명령을 정적으로 올렸습니다. (3) 브랜드 2,681장, 분야 45장, 퍼즐 18장, 허브 7장의 1200x630 공유 그림을 빌더가 직접 그려 페이지마다 다른 `og:image`로 넣습니다. (4) 홈 보드 바로 아래에 이번 주 가장 의외의 연결(아이스크림에서 자동차 보험까지 3칸)을 질문 원문, 답한 AI 서비스, 인용 발췌, 같은 출처 도메인과 함께 펼쳤습니다. (5) 일반 사용자를 위해 오늘의 퍼즐 바에 `랜덤 한 판`, 퍼즐 목록에 `아무 퍼즐이나 한 판 뽑기`를 넣었습니다.
+
 ## 검증
 
 ```bash
 # 로컬: docs/ 를 8765 포트로 띄운 뒤
-python3 scripts/verify_site.py http://127.0.0.1:8765/ downloads/ai_chain_puzzle_v9/verify_local
+python3 scripts/verify_site.py http://127.0.0.1:8765/ downloads/ai_chain_puzzle_v10/verify_local
 
 # 배포 URL
-python3 scripts/verify_site.py https://yjspheal.github.io/ai-chain-puzzle/ downloads/ai_chain_puzzle_v9/verify_live
+python3 scripts/verify_site.py https://yjspheal.github.io/ai-chain-puzzle/ downloads/ai_chain_puzzle_v10/verify_live
 ```
 
 `scripts/verify_site.py`는 Playwright(Chromium)로 다음을 확인합니다.
@@ -277,7 +331,7 @@ python3 scripts/verify_site.py https://yjspheal.github.io/ai-chain-puzzle/ downl
 - v8 오늘의 퍼즐 바: KST 날짜로 계산한 오늘의 퍼즐과 링크(`puzzles/pXX/`) 일치, 새 브라우저는 "아직 푼 퍼즐이 없습니다", 풀이 뒤 `푼 퍼즐 N개 / 연속 도전 1일`과 `오늘 퍼즐 완료` 표시, 새로고침 뒤에도 기록 유지
 - v8 최단 연결 6가지: `docs/data/facts.json` 6개 `connection`이 실재 엣지와 근거(같은 답변 발췌 또는 같은 출처 비교), GenRank `/e/` `/q/` `/c/` 링크, 측정 주를 갖는지; 정적 `index.html`·`facts/index.html`에 6장 카드(경로 노드 3개 이상, `출발`/`경유`/`도착`, `conn-quote` + `rel-mark`, `/ko-kr/e/`, `/ko-kr/q/`); 실제 UI(데스크톱·모바일)에 6장이 보이고 가로 넘침 없음
 - v8 다음 할 일: `.na-step` 행 수 = 최단 칸 수, 각 행 `내 경로`/`AI 최단` 단어 2+2개와 GenRank 브랜드 링크 4개, 같은 경로는 전부 `같음`, `다음 퍼즐 바로 풀기` 클릭 시 `puzzles/p02/`로 이동, `오늘의 퍼즐 결과 복사`와 `사실 근거 보러 가기`(홈 결과에서 페이지 이동 없이 `#connections` 제목으로 스크롤)
-- README가 가리키는 `docs/screenshots/`에 모바일·데스크톱 PNG 6장이 실제 커밋돼 있는지
+- README가 가리키는 `docs/screenshots/`에 모바일·데스크톱 PNG 18장(오류·빈 결과·가장 의외의 연결·디자인 페이지 포함)이 실제 커밋돼 있고 README가 모두 참조하는지
 - API 키 노출 0: 공개 `docs/`의 HTML/JS/CSS/JSON과 라이브 `index.html`·`app.js`·`style.css`·`data/facts.json`·`about/`에서 `Bearer <실제값>`, `GENRANK_API_KEY=<값>`, `api_key=...` 패턴 0건이며 브라우저가 GenRank API를 직접 부르지 않음
 - 콘솔 에러, 페이지 에러, 실패한 요청 0건
 - 모바일에서 `scrollWidth > clientWidth` 넘침 0건, 터치 영역 44px 미만 0건
@@ -290,7 +344,13 @@ python3 scripts/verify_site.py https://yjspheal.github.io/ai-chain-puzzle/ downl
 - v9 결과 다음 할 일: 출발 브랜드 페이지 링크(`/brand/{slug}/`), 경유 브랜드별 브랜드 페이지 링크, 다른 도착 브랜드로 이어 풀기 클릭 시 같은 출발의 새 보드 열림, 단계별 비교/공유/GenRank 링크 유지
 - v9 브랜드/분야 페이지 UI: 이웃 브랜드 링크 이동, GenRank `/e/` `/c/` `/q/` 링크, custom 링크 미리 채우기, 가로 넘침 0, 가운데 점/`업종` 0
 - v9 오류/빈 결과: 그래프 요청 실패 시 오류 안내와 다시 불러오기 복구, 빈 그래프/빈 퍼즐 안내와 다시 불러오기 버튼, 데스크톱과 모바일 스크린샷
-- v9 README 상단(첫 6,000자)에 실행 명령, API v2 5개 경로, 오류/빈 결과 요약, 사용자 장면이 들어 있는지
+- v9 README 상단(첫 12,000자)에 실행 명령, API v2 5개 경로, 오류/빈 결과 요약, 사용자 장면이 들어 있는지
+- v10 og:image: 브랜드 2,681개, 분야 45개, 퍼즐 18개 페이지 전부의 `og:image`와 `twitter:image`가 페이지마다 다른 `og/...png`를 가리키는지, 2,751장 PNG 파일이 실제 있고 1200x630인지; 표본 5개(브랜드 3, 분야 2) 페이지의 title, description, og:title, og:description, og:image가 모두 다른지
+- v10 가장 의외의 연결: 홈 보드 바로 아래에 경로 4개, 칸 3개, 인용 발췌 2개, AI 서비스 이름(Google AI Overviews, Naver AI Briefing, GPT-6 Luna), 같은 출처 도메인(kcsi.kmac.co.kr), GenRank `/e/` `/q/` `/c/` 링크, `puzzles/p02/` 링크, 사실 페이지 링크, 가로 넘침 0
+- v10 `/design/`: 디자인 시스템 표·AI 디자인 배제 표·메타 표본 표 3개, 캡처 12장 실제 로드, `#0F766E` `Pretendard` `1px` `44px` `390x844` `1280x800` `5.6:1` 포함, footer 링크, sitemap 수록, 모바일 가로 넘침 0
+- v10 모바일 조판: 첫 화면 선택지 8개가 390x844 안에 들어오고, 분야 태그 색 `rgb(91, 107, 104)`, 안내 14px/12px, 선택지 56px·조작 버튼 44px 이상
+- v10 랜덤 한 판: 홈 오늘의 퍼즐 바의 `랜덤 한 판` 링크, 퍼즐 목록의 `아무 퍼즐이나 한 판 뽑기` 버튼을 누르면 퍼즐 페이지(`puzzles/pXX/`)가 열리는지
+- v10 README 상단(첫 12,000자)에 화면 갤러리, 디자인 시스템 표, `/design/` 링크, 메타 표본, 가장 의외의 연결이 들어 있는지
 
 ## 보안 원칙
 

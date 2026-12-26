@@ -1736,6 +1736,7 @@
       return;
     }
     if (act === 'fp-chip') { applyFreeChip(parseInt(t.getAttribute('data-node'), 10)); return; }
+    if (act === 'random-puzzle') { return; }
     if (act === 'fp-start') { if (M) startFreeFromInputs(); return; }
     if (act === 'fp-random') { if (M) randomFreePair(); return; }
     if (act === 'fp-alt') {
@@ -1883,9 +1884,37 @@
     });
   }
 
+  // ---------- v10: random puzzle (replay for anyone, not only a brand owner) ----------
+  function wireRandomPuzzle() {
+    var btns = $$('[data-action="random-puzzle"]');
+    if (!btns.length) return;
+    var listPromise = null;
+    function getList() {
+      if (CORE && CORE.puzzles && CORE.puzzles.puzzles) return Promise.resolve(CORE.puzzles.puzzles);
+      if (!listPromise) {
+        listPromise = fetchJSON(BASE + 'data/puzzles.json', 15000).then(function (d) {
+          return (d && d.puzzles) || [];
+        }, function () { return []; });
+      }
+      return listPromise;
+    }
+    btns.forEach(function (b) {
+      b.addEventListener('click', function (e) {
+        e.preventDefault();
+        getList().then(function (list) {
+          if (!list.length) { window.location.href = BASE + 'puzzles/index.html'; return; }
+          var pool = list.filter(function (p) { return p.id !== PAGE_PUZZLE; });
+          var pick = pool[Math.floor(Math.random() * pool.length)] || list[0];
+          window.location.href = BASE + 'puzzles/' + pick.id + '/';
+        });
+      });
+    });
+  }
+
   function init() {
     var dt = $('#today-date');
     if (dt && PAGE === 'home') dt.textContent = todayLabel();
+    wireRandomPuzzle();
     var hasGame = !!$('#game');
     if (!hasGame) return;
     initTutorial();

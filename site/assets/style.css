@@ -883,3 +883,76 @@ body.quote-active { overflow: hidden; }
   .bn-name { font-size: 14.5px; }
   #custom-path { scroll-margin-top: 12px; }
 }
+
+
+/* ============================================================
+   v10 — design polish, surprise connection spotlight, design page, random puzzle
+   contrast: small text on the play board uses #5B6B68 (5.6:1 on white, 5.1:1 on #EEF6F5)
+   ============================================================ */
+.play-board .neighbor .nb-tag { color: #5B6B68; font-size: 11.5px; }
+.play-board .ep-optimal { color: #5B6B68; font-size: 11.5px; }
+.play-board .pchip.is-end { color: #5B6B68; }
+.play-board .link-btn.link-giveup { color: #5B6B68; }
+.src-week { color: #5B6B68; font-size: 11px; }
+
+.db-side { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.db-rand { display: inline-flex; align-items: center; min-height: 28px; padding: 3px 11px; border: 1px solid var(--accent-line); border-radius: 999px; background: var(--accent-soft); color: var(--accent-dark); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.db-rand:hover { border-color: var(--accent); text-decoration: none; }
+
+/* v10: this week's most surprising connection (home, right under the board) */
+.spot-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); padding: 22px 24px 20px; min-width: 0; }
+.spot-kicker { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--accent); letter-spacing: 0; }
+.spot-title { margin: 0 0 8px; font-size: 26px; line-height: 1.3; letter-spacing: -0.03em; font-weight: 800; word-break: keep-all; }
+.spot-lead { margin: 0 0 8px; font-size: 15px; line-height: 1.65; color: var(--ink-2); overflow-wrap: anywhere; }
+.spot-model-line { margin: 0 0 12px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.spot-model-k { display: inline-block; margin-right: 8px; font-size: 12px; font-weight: 700; color: var(--accent-dark); background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: 6px; padding: 1px 7px; }
+#surprise, #system { scroll-margin-top: 70px; }
+.spot-card .conn-path { margin-top: 10px; }
+.spot-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; }
+.spot-actions .btn { min-height: 44px; }
+.home-design-link { margin: 28px 0 0; font-size: 14px; font-weight: 600; }
+.puzzles-actions { margin: 14px 0 0; }
+
+/* v10: /design/ page */
+.table-wrap { width: 100%; overflow-x: auto; }
+.design-table { min-width: 560px; }
+.design-table code { font-size: 12.5px; }
+.meta-table { min-width: 760px; }
+.shot-h3 { margin: 20px 0 8px; font-size: 15.5px; color: var(--ink-2); }
+.shot-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 8px; }
+.shot-grid-wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.shot { margin: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface-2); min-width: 0; }
+.shot img { display: block; width: 100%; height: auto; }
+.shot figcaption { padding: 8px 10px; font-size: 12.5px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.cmd { margin: 10px 0 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 12.5px; line-height: 1.65; overflow-x: auto; }
+.cmd code { background: none; border: 0; padding: 0; white-space: pre; }
+
+@media (max-width: 900px) {
+  .shot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 680px) {
+  .intro-line { font-size: 14px; line-height: 1.55; }
+  .intro-note { font-size: 12px; line-height: 1.5; }
+  .btn-cp-top { min-height: 36px; padding: 4px 10px; font-size: 12.5px; }
+  .tut-open { min-height: 36px; font-size: 12.5px; }
+  .play-board .neighbor { min-height: 56px; }
+  .link-btn { min-height: 44px; padding: 4px 8px; font-size: 13px; }
+  .daily-bar { padding: 6px 10px; font-size: 12px; }
+  .db-stats { font-size: 11.5px; }
+  #surprise, #system { scroll-margin-top: 12px; }
+  .spot-card { padding: 16px 14px 14px; }
+  .spot-title { font-size: 21px; }
+  .spot-lead { font-size: 13.5px; line-height: 1.6; }
+  .spot-model-line { font-size: 12.5px; }
+  .shot-grid, .shot-grid-wide { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .shot figcaption { padding: 6px 8px; font-size: 11.5px; }
+}
+
+@media (max-width: 680px) {
+  .design-table { min-width: 0; font-size: 12.5px; }
+  .design-table th, .design-table td { padding-right: 6px; overflow-wrap: anywhere; }
+  .design-table code { white-space: normal; overflow-wrap: anywhere; }
+  .meta-table { min-width: 640px; }
+  .meta-table code { white-space: nowrap; }
+}

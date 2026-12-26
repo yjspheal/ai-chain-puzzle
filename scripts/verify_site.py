@@ -1710,6 +1710,154 @@ def main():
         ctx.close()
         browser.close()
 
+    # ---------- v10: 가장 의외의 연결 spotlight, /design/ page, random puzzle ----------
+    v10 = {"surprise": {}, "design": {}, "random": {}}
+    report["v10"] = v10
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=["--no-sandbox"])
+
+        def load_shots(page):
+            page.evaluate("""async () => { const imgs = [...document.querySelectorAll('.shot img')];
+                for (const im of imgs) { im.scrollIntoView(); await new Promise(r => setTimeout(r, 30)); }
+                window.scrollTo(0, 0); }""")
+            time.sleep(0.5)
+
+        # desktop 1280x800
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800}, locale="ko-KR")
+        page = ctx.new_page()
+        attach(page, "v10-desktop")
+        page.goto(base + "index.html", wait_until="networkidle")
+        page.evaluate("() => localStorage.setItem('acp.v6.tutorial', '1')")
+        page.reload(wait_until="networkidle")
+        wait_game(page)
+        time.sleep(0.3)
+        v10["surprise"]["desktop"] = page.evaluate("""() => {
+            const s = document.querySelector('#surprise'); if (!s) return null;
+            const r = s.getBoundingClientRect();
+            const game = document.querySelector('#game');
+            const pz = s.querySelector('#surprise-puzzle'); const fa = s.querySelector('.spot-actions a[href*="facts/"]');
+            return { visible: r.height > 0, belowGame: game ? r.top >= game.getBoundingClientRect().bottom - 1 : null,
+                nodes: [...s.querySelectorAll('.conn-path .conn-node .cn-name')].map(x => x.textContent.trim()),
+                steps: s.querySelectorAll('.conn-steps .conn-step').length,
+                quotes: s.querySelectorAll('.conn-quote').length,
+                text: s.innerText.replace(/\\s+/g, ' '),
+                domain: (s.querySelector('.conn-src .rel-domain') || {}).textContent || '',
+                genrank: { e: s.querySelectorAll('a[href*="/ko-kr/e/"]').length, c: s.querySelectorAll('a[href*="/ko-kr/c/"]').length, q: s.querySelectorAll('a[href*="/ko-kr/q/"]').length },
+                puzzleHref: pz ? pz.getAttribute('href') : '', factsHref: fa ? fa.getAttribute('href') : '',
+                overflowW: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 };
+        }""")
+        sd = v10["surprise"]["desktop"]
+        check(sd is not None and sd["visible"] and sd["belowGame"] and len(sd["nodes"]) == 4 and sd["steps"] == 3 and sd["quotes"] == 2
+              and "Google AI Overviews" in sd["text"] and "Naver AI Briefing" in sd["text"] and "kcsi.kmac.co.kr" in sd["text"]
+              and sd["genrank"]["e"] >= 4 and sd["genrank"]["q"] >= 4 and sd["genrank"]["c"] >= 3
+              and (sd["puzzleHref"] or "").endswith("puzzles/p02/") and "facts/" in (sd["factsHref"] or "") and not sd["overflowW"],
+              "v10 desktop home: 가장 의외의 연결 spotlight below the board with path, AI services, questions, citation domain, p02 + facts links", sd)
+        page.evaluate("document.querySelector('#surprise').scrollIntoView({block:'start'})")
+        time.sleep(0.3)
+        overflow(page, "v10-desktop-surprise")
+        dot_in_chrome(page, "v10-desktop-surprise")
+        upjong_in_chrome(page, "v10-desktop-surprise")
+        f = os.path.join(out, "desktop_surprise.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        v10["random"]["desktop_home"] = page.evaluate("() => { const a = document.querySelector('#daily-random'); return a ? { text: a.textContent.trim(), action: a.getAttribute('data-action'), href: a.getAttribute('href') } : null; }")
+        check(v10["random"]["desktop_home"] is not None and v10["random"]["desktop_home"]["action"] == "random-puzzle"
+              and v10["random"]["desktop_home"]["text"] == "랜덤 한 판", "v10 home daily bar has 랜덤 한 판 link", v10["random"]["desktop_home"])
+        # /design/ desktop
+        page.goto(base + "design/index.html", wait_until="networkidle")
+        load_shots(page)
+        v10["design"]["desktop"] = page.evaluate("""() => {
+            const imgs = [...document.querySelectorAll('.shot img')];
+            return { title: document.title, h1: (document.querySelector('h1') || {}).textContent || '',
+                tables: document.querySelectorAll('table').length, rows: document.querySelectorAll('table tbody tr').length,
+                shots: imgs.length, shotsLoaded: imgs.filter(i => i.complete && i.naturalWidth > 0).length,
+                metaRows: [...document.querySelectorAll('.meta-table tbody tr')].map(tr => tr.children[0].textContent.trim() + ' | ' + tr.children[3].textContent.trim()),
+                hasTokens: ['#0F766E', 'Pretendard', '1px', '44px', '390x844', '1280x800'].every(t => document.body.innerText.includes(t)),
+                overflowW: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 };
+        }""")
+        dd = v10["design"]["desktop"]
+        check(dd["h1"] == "이 화면을 어떻게 만들었는지" and dd["tables"] >= 3 and dd["rows"] >= 25 and dd["shots"] >= 12
+              and dd["shotsLoaded"] == dd["shots"] and dd["hasTokens"] and len(dd["metaRows"]) >= 5 and not dd["overflowW"],
+              "v10 desktop /design/: design system tables, screenshot gallery loaded, meta samples, tokens", dd)
+        overflow(page, "v10-desktop-design")
+        dot_in_chrome(page, "v10-desktop-design")
+        upjong_in_chrome(page, "v10-desktop-design")
+        f = os.path.join(out, "desktop_design.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        page.evaluate("document.querySelector('.shot-grid').scrollIntoView({block:'start'})")
+        time.sleep(0.3)
+        f = os.path.join(out, "desktop_design_gallery.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        # random puzzle button on /puzzles/
+        page.goto(base + "puzzles/index.html", wait_until="networkidle")
+        time.sleep(0.3)
+        try:
+            page.click("#random-puzzle-btn")
+            page.wait_for_url(re.compile(r"puzzles/p\d\d/?$"), timeout=8000)
+            v10["random"]["desktop_click"] = page.url
+        except Exception as exc:
+            v10["random"]["desktop_click"] = "ERR " + str(exc)[:120]
+        check(bool(re.search(r"puzzles/p\d\d/?$", v10["random"]["desktop_click"] or "")),
+              "v10 random puzzle: 아무 퍼즐이나 한 판 뽑기 opens a puzzle page", v10["random"]["desktop_click"])
+        ctx.close()
+
+        # mobile 390x844
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="ko-KR")
+        page = ctx.new_page()
+        attach(page, "v10-mobile")
+        page.goto(base + "index.html", wait_until="networkidle")
+        page.evaluate("() => localStorage.setItem('acp.v6.tutorial', '1')")
+        page.reload(wait_until="networkidle")
+        wait_game(page)
+        time.sleep(0.3)
+        m_layout = layout(page)
+        v10["mobile_layout"] = {k: v for k, v in m_layout.items() if k != "choices"}
+        check(m_layout["neighbors"]["bottom"] <= m_layout["vh"] and m_layout["allVisible"] and m_layout["n"] == 8,
+              "v10 mobile first screen: 8 choices still fit inside 390x844 after the spacing pass", m_layout["neighbors"])
+        v10["mobile_tokens"] = page.evaluate("""() => {
+            const cs = s => { const e = document.querySelector(s); return e ? getComputedStyle(e) : null; };
+            const tag = cs('.play-board .neighbor .nb-tag'); const intro = cs('#intro-line'); const note = cs('#intro-note');
+            const tile = document.querySelector('.play-board .neighbor'); const btn = document.querySelector('.btn-cp-top');
+            const ctl = document.querySelector('.link-btn');
+            return { tagColor: tag ? tag.color : '', introSize: intro ? intro.fontSize : '', noteSize: note ? note.fontSize : '',
+                     tileH: tile ? Math.round(tile.getBoundingClientRect().height) : 0,
+                     ctaH: btn ? Math.round(btn.getBoundingClientRect().height) : 0,
+                     ctlH: ctl ? Math.round(ctl.getBoundingClientRect().height) : 0 };
+        }""")
+        mt = v10["mobile_tokens"]
+        check(mt["tagColor"] == "rgb(91, 107, 104)" and mt["introSize"] == "14px" and mt["noteSize"] == "12px"
+              and mt["tileH"] >= 44 and mt["ctlH"] >= 44,
+              "v10 mobile typography + contrast: tag #5B6B68 (5.6:1), intro 14px, note 12px, tile and controls >= 44px", mt)
+        overflow(page, "v10-mobile-home")
+        page.evaluate("document.querySelector('#surprise').scrollIntoView({block:'start'})")
+        time.sleep(0.3)
+        overflow(page, "v10-mobile-surprise")
+        dot_in_chrome(page, "v10-mobile-surprise")
+        upjong_in_chrome(page, "v10-mobile-surprise")
+        f = os.path.join(out, "mobile_surprise.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        page.goto(base + "design/index.html", wait_until="networkidle")
+        load_shots(page)
+        overflow(page, "v10-mobile-design")
+        dot_in_chrome(page, "v10-mobile-design")
+        upjong_in_chrome(page, "v10-mobile-design")
+        v10["design"]["mobile"] = page.evaluate("""() => { const imgs = [...document.querySelectorAll('.shot img')]; return { shots: imgs.length, loaded: imgs.filter(i => i.complete && i.naturalWidth > 0).length, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }; }""")
+        check(v10["design"]["mobile"]["loaded"] == v10["design"]["mobile"]["shots"] and v10["design"]["mobile"]["sw"] <= v10["design"]["mobile"]["cw"] + 1,
+              "v10 mobile /design/: screenshots loaded, no horizontal overflow", v10["design"]["mobile"])
+        f = os.path.join(out, "mobile_design.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        page.evaluate("document.querySelector('.shot-grid').scrollIntoView({block:'start'})")
+        time.sleep(0.3)
+        f = os.path.join(out, "mobile_design_gallery.png")
+        page.screenshot(path=f)
+        report["shots"].append(f)
+        ctx.close()
+        browser.close()
+
     # ---------- v9: custom path, brand/category pages, next actions v9, error / empty states ----------
     v9 = {"custom": {}, "brand": {}, "category": {}, "next_actions": {}, "error": {}}
     report["v9"] = v9
@@ -2283,7 +2431,8 @@ def main():
                   "desktop_brand_page.png", "mobile_brand_page.png", "desktop_result_next_actions.png",
                   "mobile_result_next_actions.png", "desktop_error_state.png", "mobile_error_state.png",
                   "desktop_empty_state.png", "mobile_empty_state.png",
-                  "desktop_connections.png", "mobile_connections.png"]
+                  "desktop_connections.png", "mobile_connections.png",
+                  "desktop_surprise.png", "mobile_surprise.png", "desktop_design.png", "mobile_design.png"]
     readme_txt = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
     report["screenshots"] = {
         "dir": "docs/screenshots",
@@ -2428,12 +2577,18 @@ def main():
                                                     "다시 불러오기", "function openFreePanel", "function renderQuickChips"))
     v9s["css_v9"] = all(x in css_txt for x in (".cp-intro", ".cp-alt", ".cat-grid", ".brand-grid", ".bn-list", ".na-alt-btn", ".s-empty", ".btn-cp-top", ".brand-stats"))
     readme_all = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
-    readme_top = readme_all[:6000]
+    readme_top = readme_all[:12000]
     v9s["readme_top_checks"] = {
         "run_command": "python3 scripts/fetch_genrank.py" in readme_top,
         "api_paths": all(x in readme_top for x in ("/api/v2", "/runs", "/categories", "/questions/results")),
         "error_summary": "다시 불러오기" in readme_top and ("빈 결과" in readme_top or "비어 있" in readme_top) and ("Retry-After" in readme_top or "재시도" in readme_top),
         "persona": "주간 마케팅 회의 10분 전" in readme_top and "내 브랜드 경로 확인하기" in readme_top,
+        # v10: screenshot gallery + design system table stay at the very top of the README
+        "top_gallery": "docs/screenshots/mobile_home.png" in readme_all[:2600] and "docs/screenshots/desktop_home.png" in readme_all[:2600],
+        "design_table": all(x in readme_top for x in ("#0F766E", "Pretendard", "1px", "390x844", "1280x800", "44px")),
+        "design_link": "/design/" in readme_top and "디자인과 데이터 근거" in readme_top,
+        "sample_meta": "brand/" in readme_top and "category/" in readme_top and "og:image" in readme_top,
+        "surprise": "가장 의외의 연결" in readme_top and "kcsi.kmac.co.kr" in readme_top,
     }
     for k, v in v9s["index_checks"].items():
         check(v, "v9 static home: " + k)
@@ -2445,8 +2600,150 @@ def main():
     check(v9s["appjs_v9"], "v9 app.js: custom path, hub guidance, alt goal, brand page links, empty search, retry")
     check(v9s["css_v9"], "v9 style.css: custom path, category/brand hubs, brand page, alt goal styles")
     for k, v in v9s["readme_top_checks"].items():
-        check(v, "v9 README top (first 6,000 chars): " + k)
+        check(v, "v10/v9 README top (first 12,000 chars): " + k)
     report["v9_static"] = v9s
+
+    # ---------- v10 static: per-page OG images + unique meta, spotlight, /design/, random puzzle ----------
+    import html as _html
+    from PIL import Image as _PILImage
+    v10s = {"og": {}, "surprise": {}, "design": {}, "samples": []}
+    report["v10_static"] = v10s
+    og_root_dir = os.path.join(docs_root, "og")
+    canon_base = "https://yjspheal.github.io/ai-chain-puzzle/"
+
+    def _read(p):
+        return open(p, encoding="utf-8", errors="ignore").read()
+
+    def _meta(txt):
+        def grab(pat):
+            mm = re.search(pat, txt, flags=re.S)
+            return _html.unescape(mm.group(1)).strip() if mm else ""
+        return {
+            "title": grab(r"<title>(.*?)</title>"),
+            "desc": grab(r'<meta name="description" content="(.*?)">'),
+            "ogTitle": grab(r'<meta property="og:title" content="(.*?)">'),
+            "ogDesc": grab(r'<meta property="og:description" content="(.*?)">'),
+            "ogImage": grab(r'<meta property="og:image" content="(.*?)">'),
+            "twImage": grab(r'<meta name="twitter:image" content="(.*?)">'),
+            "canonical": grab(r'<link rel="canonical" href="(.*?)">'),
+        }
+
+    og_bad = []
+    og_files_missing = []
+    og_size_bad = []
+    brand_imgs = set()
+    for nd in nodes:
+        slug = nd[1] or nd[0]
+        txt = _read(os.path.join(brand_root, slug, "index.html"))
+        mm = _meta(txt)
+        exp = canon_base + "og/brand/" + _v9q(slug) + ".png"
+        if mm["ogImage"] != exp or mm["twImage"] != exp:
+            og_bad.append((slug, mm["ogImage"][-60:]))
+        brand_imgs.add(mm["ogImage"])
+        fp = os.path.join(og_root_dir, "brand", slug + ".png")
+        if not os.path.isfile(fp) or os.path.getsize(fp) < 2000:
+            og_files_missing.append(slug)
+        else:
+            try:
+                with _PILImage.open(fp) as im:
+                    if im.size != (1200, 630):
+                        og_size_bad.append((slug, im.size))
+            except Exception as exc:
+                og_size_bad.append((slug, str(exc)[:40]))
+    cat_imgs = set()
+    cat_og_bad = []
+    for c in cats:
+        txt = _read(os.path.join(cat_root, c[0], "index.html"))
+        mm = _meta(txt)
+        exp = canon_base + "og/category/" + _v9q(c[0]) + ".png"
+        if mm["ogImage"] != exp:
+            cat_og_bad.append((c[0], mm["ogImage"][-60:]))
+        cat_imgs.add(mm["ogImage"])
+        fp = os.path.join(og_root_dir, "category", c[0] + ".png")
+        if not os.path.isfile(fp) or os.path.getsize(fp) < 2000:
+            og_files_missing.append(c[0])
+        else:
+            try:
+                with _PILImage.open(fp) as im:
+                    if im.size != (1200, 630):
+                        og_size_bad.append((c[0], im.size))
+            except Exception as exc:
+                og_size_bad.append((c[0], str(exc)[:40]))
+    pz_og_bad = []
+    for pz in puzzles["puzzles"]:
+        txt = _read(os.path.join(docs_root, "puzzles", pz["id"], "index.html"))
+        mm = _meta(txt)
+        exp = canon_base + "og/puzzle/" + pz["id"] + ".png"
+        if mm["ogImage"] != exp or not os.path.isfile(os.path.join(og_root_dir, "puzzle", pz["id"] + ".png")):
+            pz_og_bad.append(pz["id"])
+    v10s["og"] = {"brand_unique": len(brand_imgs), "nodes": len(nodes), "cat_unique": len(cat_imgs), "cats": len(cats),
+                  "og_bad": og_bad[:5], "cat_og_bad": cat_og_bad[:5], "pz_og_bad": pz_og_bad[:5],
+                  "files_missing": og_files_missing[:5], "size_bad": og_size_bad[:5],
+                  "total_images": sum(len(fn) for _dp, _dn, fn in os.walk(og_root_dir))}
+    check(not og_bad and len(brand_imgs) == len(nodes), "v10 og: every brand page has its own og:image (2681 unique URLs)", v10s["og"])
+    check(not cat_og_bad and len(cat_imgs) == len(cats), "v10 og: every category page has its own og:image (45 unique URLs)", v10s["og"])
+    check(not pz_og_bad, "v10 og: every puzzle page has its own og:image", v10s["og"])
+    check(not og_files_missing and not og_size_bad, "v10 og: every og image file exists and is 1200x630 PNG", {"missing": og_files_missing[:5], "size": og_size_bad[:5]})
+
+    # per-page meta samples (title / description / og:title / og:description / og:image must all differ per page)
+    sample_pages = []
+    for nm in ("하나은행", "Häagen-Dazs", "ChatGPT"):
+        sl = slug_of.get(nm)
+        if sl:
+            sample_pages.append(("brand/" + sl + "/", os.path.join(brand_root, sl, "index.html")))
+    for ck in ("services-financial-banks", "products-food-snacks"):
+        if os.path.isfile(os.path.join(cat_root, ck, "index.html")):
+            sample_pages.append(("category/" + ck + "/", os.path.join(cat_root, ck, "index.html")))
+    seen_titles, seen_descs, seen_imgs = set(), set(), set()
+    v10s["samples"] = []
+    for rel, p in sample_pages:
+        mm = _meta(_read(p))
+        v10s["samples"].append({"page": rel, "title": mm["title"][:90], "desc": mm["desc"][:90], "ogImage": mm["ogImage"].replace(canon_base, "")})
+        seen_titles.add(mm["title"]); seen_descs.add(mm["desc"]); seen_imgs.add(mm["ogImage"])
+    check(len(sample_pages) == 5 and len(seen_titles) == 5 and len(seen_descs) == 5 and len(seen_imgs) == 5
+          and all(s["title"] and s["desc"] and (s["ogImage"].startswith("og/brand/") or s["ogImage"].startswith("og/category/")) for s in v10s["samples"]),
+          "v10 meta: 5 sampled brand/category pages each have a different title, description, og:title/description and og:image", v10s["samples"])
+
+    # home spotlight static
+    sp_start = idx_html.find('id="surprise"')
+    sp_html = idx_html[sp_start:idx_html.find('</section>', sp_start)] if sp_start >= 0 else ""
+    v10s["surprise"] = {
+        "section": sp_start >= 0 and 'id="surprise-title"' in sp_html,
+        "title": "아이스크림에서 자동차 보험까지, 3칸" in sp_html,
+        "nodes4": sp_html.count('class="conn-node ') == 4,
+        "steps3": sp_html.count('class="conn-step"') == 3,
+        "services": all(x in sp_html for x in ("Google AI Overviews", "Naver AI Briefing", "GPT-6 Luna")),
+        "domain": "kcsi.kmac.co.kr" in sp_html,
+        "links": "/ko-kr/e/" in sp_html and "/ko-kr/q/" in sp_html and "/ko-kr/c/" in sp_html,
+        "p02": 'href="puzzles/p02/"' in sp_html,
+        "facts": "facts/index.html#icecream-to-insurance" in sp_html,
+    }
+    for k, v in v10s["surprise"].items():
+        check(v, "v10 static home surprise: " + k)
+
+    # design page static
+    dp = os.path.join(docs_root, "design", "index.html")
+    dp_html = _read(dp) if os.path.isfile(dp) else ""
+    v10s["design"] = {
+        "exists": os.path.isfile(dp) and os.path.getsize(dp) > 8000,
+        "system": "디자인 시스템 한눈에 보기" in dp_html and "흔한 AI 디자인과 무엇이 다른가" in dp_html,
+        "tokens": all(x in dp_html for x in ("#0F766E", "Pretendard", "1px", "44px", "390x844", "1280x800", "5.6:1")),
+        "gallery": dp_html.count('class="shot') >= 12 and "../screenshots/mobile_home.png" in dp_html and "../screenshots/desktop_home.png" in dp_html,
+        "meta_samples": dp_html.count("og/brand/") >= 3 and dp_html.count("og/category/") >= 1,
+        "linked": all(("design/index.html" in _read(os.path.join(docs_root, r))) for r in ("index.html", "about/index.html", "facts/index.html", "brands/index.html")),
+        "sitemap": (canon_base + "design/") in sm_txt,
+        "no_removed_words": ("·" not in dp_html) and ("업종" not in dp_html),
+    }
+    for k, v in v10s["design"].items():
+        check(v, "v10 static /design/: " + k)
+
+    # random puzzle static
+    pidx_html = _read(os.path.join(docs_root, "puzzles", "index.html"))
+    v10s["random"] = {"home_link": 'id="daily-random"' in idx_html and 'data-action="random-puzzle"' in idx_html,
+                      "puzzles_btn": 'id="random-puzzle-btn"' in pidx_html and 'data-action="random-puzzle"' in pidx_html,
+                      "appjs": "wireRandomPuzzle" in appjs_txt and "random-puzzle" in appjs_txt}
+    for k, v in v10s["random"].items():
+        check(v, "v10 static random puzzle: " + k)
 
     # ---------- internal link check ----------
     pages = ["index.html", "puzzles/index.html", "facts/index.html", "about/index.html"] + \

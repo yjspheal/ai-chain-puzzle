@@ -134,6 +134,23 @@ def category_path_abs(key):
     return "category/" + quote(str(key), safe="") + "/"
 
 
+# v10: each brand, category, puzzle and hub page gets its own 1200x630 share image.
+def og_brand_url(slug):
+    return SITE_URL + "og/brand/" + quote(str(slug), safe="") + ".png"
+
+
+def og_category_url(key):
+    return SITE_URL + "og/category/" + quote(str(key), safe="") + ".png"
+
+
+def og_puzzle_url(pid):
+    return SITE_URL + "og/puzzle/" + quote(str(pid), safe="") + ".png"
+
+
+def og_page_url(name):
+    return SITE_URL + "og/page/" + quote(str(name), safe="") + ".png"
+
+
 # ---------------------------------------------------------------------------
 # deterministic first board (Python copy of app.js selectNeighbors + tagPlan)
 # The static HTML must show exactly the tiles the browser script draws first.
@@ -316,8 +333,10 @@ def short_cat_name(name):
 # ---------------------------------------------------------------------------
 # shared layout
 # ---------------------------------------------------------------------------
-def head(title, desc, canonical_path, base, jsonld=None):
+def head(title, desc, canonical_path, base, jsonld=None, og_image=None, og_image_alt=None):
     canonical = SITE_URL + canonical_path
+    ogimg = og_image or OG_IMAGE_URL
+    ogalt = og_image_alt or (SITE_NAME + " 공유 그림")
     ld = ""
     if jsonld:
         ld = ('<script type="application/ld+json">'
@@ -333,15 +352,17 @@ def head(title, desc, canonical_path, base, jsonld=None):
         '<meta property="og:site_name" content="' + SITE_NAME + '">\n'
         '<meta property="og:title" content="' + site_text(title) + '">\n'
         '<meta property="og:description" content="' + site_text(desc) + '">\n'
-        '<meta property="og:image" content="' + OG_IMAGE_URL + '">\n'
+        '<meta property="og:image" content="' + esc(ogimg) + '">\n'
         '<meta property="og:image:width" content="1200">\n'
         '<meta property="og:image:height" content="630">\n'
+        '<meta property="og:image:alt" content="' + site_text(ogalt) + '">\n'
         '<meta property="og:url" content="' + esc(canonical) + '">\n'
         '<meta property="og:locale" content="ko_KR">\n'
         '<meta name="twitter:card" content="summary_large_image">\n'
         '<meta name="twitter:title" content="' + site_text(title) + '">\n'
         '<meta name="twitter:description" content="' + site_text(desc) + '">\n'
-        '<meta name="twitter:image" content="' + OG_IMAGE_URL + '">\n'
+        '<meta name="twitter:image" content="' + esc(ogimg) + '">\n'
+        '<meta name="twitter:image:alt" content="' + site_text(ogalt) + '">\n'
         '<meta name="theme-color" content="#0F766E">\n'
         '<link rel="icon" href="' + base + 'favicon.svg" type="image/svg+xml">\n'
         '<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>\n'
@@ -380,16 +401,17 @@ def footer(base):
         '<p class="footer-line">AI가 더 자주, 함께 부른 이름이며 품질이나 판매 순위가 아닙니다. '
         'GenRank.com 데이터는 이용약관 제3조에 따라 출처를 표시해 사용합니다.</p>\n'
         '<p class="footer-links"><a href="' + base + 'about/index.html">소개와 데이터 구조</a><span class="sep">/</span>'
+        '<a href="' + base + 'design/index.html">디자인과 데이터 근거</a><span class="sep">/</span>'
         '<a href="' + GITHUB_URL + '" rel="noopener">GitHub 저장소</a><span class="sep">/</span>'
         '<a href="https://www.genrank.com/ko-kr/contest" rel="noopener">GenRank 개발 공모전 2027</a></p>\n'
         '</div>\n</footer>\n'
     )
 
 
-def page(*, base, page_key, puzzle_id, title, desc, canonical_path, body, jsonld=None):
+def page(*, base, page_key, puzzle_id, title, desc, canonical_path, body, jsonld=None, og_image=None, og_image_alt=None):
     pdata = (' data-page="' + page_key + '" data-puzzle="' + esc(puzzle_id) + '"') if puzzle_id else (' data-page="' + page_key + '"')
     return (
-        head(title, desc, canonical_path, base, jsonld)
+        head(title, desc, canonical_path, base, jsonld, og_image=og_image, og_image_alt=og_image_alt)
         + '<body data-base="' + base + '"' + pdata + '>\n'
         + header(base, page_key)
         + body
@@ -880,6 +902,70 @@ def flow_guide_html():
     )
 
 
+def surprise_section_html(facts, puzzles, base=""):
+    """v10: the most surprising shortest connection (ice cream to car insurance) on the home top.
+
+    Only real data from the weekly snapshot: path nodes, per-hop question, AI service name,
+    quote excerpt, same-source citation domain, and the scarcity counts from fact 03.
+    """
+    flist = facts.get("facts", [])
+    f = next((x for x in flist if x.get("id") == "icecream-to-insurance" and x.get("connection")), None)
+    if not f:
+        return ""
+    conn = f["connection"]
+    nodes = conn["nodes"]
+    start, end = nodes[0], nodes[-1]
+    steps = conn.get("steps", [])
+    if len(nodes) < 3 or not steps:
+        return ""
+    sc = next((x for x in flist if x.get("id") == "cross-category-scarcity"), None)
+    scarcity = sc["stats"][0]["value"] if sc and sc.get("stats") else ""
+    models = []
+    for st in steps:
+        if st.get("model") and st["model"] not in models:
+            models.append(st["model"])
+        for b in st.get("b_records") or []:
+            for m in (b.get("m1"), b.get("m2")):
+                if m and m not in models:
+                    models.append(m)
+    src_step = next((st for st in steps if st.get("b_records")), None)
+    lead = (site_text(start["name"]) + "(" + site_text(start["cat"]) + ")에서 " + site_text(end["name"])
+            + "(" + site_text(end["cat"]) + ")까지 " + str(conn["steps_count"]) + "칸으로 이어집니다.")
+    if scarcity:
+        parts = [p.strip() for p in str(scarcity).split("/")]
+        if len(parts) == 2:
+            lead += (" 45개 분야 " + site_text(parts[1]) + " 가운데 4단계 안에 서로 이어지는 쌍은 "
+                     + site_text(parts[0]) + "뿐이고, 이 경로는 그 안에 듭니다.")
+        else:
+            lead += (" 45개 분야 중 4단계 안에 서로 이어지는 쌍은 " + site_text(scarcity) + "뿐이고, 이 경로는 그 안에 듭니다.")
+    if src_step and src_step.get("b_records"):
+        b = src_step["b_records"][0]
+        lead += (" 마지막 다리는 '" + site_text(b["q1"]) + "'과 '" + site_text(b["q2"]) + "' 답변이 같은 출처("
+                 + site_text(b["domain"]) + ")를 함께 인용해서 생겼습니다.")
+    model_line = ", ".join(site_text(m) for m in models[:5])
+    pz = next((p for p in puzzles.get("puzzles", [])
+               if p["start_name"] == start["name"] and p["end_name"] == end["name"]), None)
+    btn = ""
+    if pz:
+        btn = ('<a class="btn btn-primary" id="surprise-puzzle" href="' + base + 'puzzles/' + pz["id"] + '/">'
+               '이 연결을 퍼즐로 풀기: ' + pz["id"] + ' ' + site_text(pz["start_name"]) + ' → ' + site_text(pz["end_name"])
+               + ' (' + str(pz["steps"]) + '칸)</a>')
+    return (
+        '<section class="section spot" id="surprise" aria-labelledby="surprise-title">\n'
+        '<div class="spot-card">\n'
+        '<p class="spot-kicker">이번 주 가장 의외의 연결</p>\n'
+        '<h2 class="spot-title" id="surprise-title">아이스크림에서 자동차 보험까지, '
+        + str(conn["steps_count"]) + '칸</h2>\n'
+        '<p class="spot-lead">' + lead + '</p>\n'
+        '<p class="spot-model-line"><span class="spot-model-k">답한 AI 서비스</span>' + model_line + '</p>\n'
+        + conn_block_html(conn) + '\n'
+        '<p class="spot-actions">' + btn
+        + '<a class="btn" href="' + base + 'facts/index.html#' + esc(f["id"]) + '">사실 페이지에서 수치까지 보기</a></p>\n'
+        '</div>\n'
+        '</section>\n'
+    )
+
+
 def daily_bar_html(puzzles):
     pz = today_puzzle(puzzles)
     d = datetime.date.fromisoformat(BUILD_DATE)
@@ -893,7 +979,8 @@ def daily_bar_html(puzzles):
         '<div class="daily-bar" id="daily-bar" aria-label="오늘의 퍼즐과 기록">'
         '<span class="db-main"><span class="db-k">오늘의 퍼즐</span>'
         '<span class="db-date" id="daily-date">' + date_ko + '</span>' + link + '</span>'
-        '<span class="db-stats" id="daily-stats">아직 푼 퍼즐이 없습니다</span>'
+        '<span class="db-side"><span class="db-stats" id="daily-stats">아직 푼 퍼즐이 없습니다</span>'
+        '<a class="db-rand" id="daily-random" href="puzzles/index.html" data-action="random-puzzle">랜덤 한 판</a></span>'
         '</div>'
     )
 
@@ -1385,7 +1472,8 @@ def build_brand_page(ctx, idx):
         },
     }
     return page(base=base, page_key="brands", puzzle_id="", title=title, desc=desc,
-                canonical_path=self_path, body=body, jsonld=jsonld)
+                canonical_path=self_path, body=body, jsonld=jsonld,
+                og_image=og_brand_url(slug), og_image_alt=name + ", " + cat_name + " 분야 브랜드 페이지")
 
 
 def build_brands_index(ctx):
@@ -1422,7 +1510,8 @@ def build_brands_index(ctx):
     desc = (WEEK_LABEL + " (" + WEEK_START + ") GenRank.com 데이터에 나온 브랜드 " + num(len(ctx.nodes))
             + "개를 분야별로 정리한 목록. 브랜드마다 AI 답변에 함께 언급된 이웃과 최단 경로 퍼즐 페이지가 따로 있습니다.")
     return page(base=base, page_key="brands", puzzle_id="", title=title, desc=desc,
-                canonical_path="brands/", body=body)
+                canonical_path="brands/", body=body, og_image=og_page_url("brands"),
+                og_image_alt="브랜드별로 보기: 브랜드 " + num(len(ctx.nodes)) + "개")
 
 
 def build_category_page(ctx, cidx):
@@ -1518,7 +1607,8 @@ def build_category_page(ctx, cidx):
         },
     }
     return page(base=base, page_key="categories", puzzle_id="", title=title, desc=desc,
-                canonical_path=self_path, body=body, jsonld=jsonld)
+                canonical_path=self_path, body=body, jsonld=jsonld,
+                og_image=og_category_url(key), og_image_alt=name + " 분야 페이지")
 
 
 def build_categories_index(ctx):
@@ -1550,7 +1640,8 @@ def build_categories_index(ctx):
     desc = (WEEK_LABEL + " (" + WEEK_START + ") GenRank.com 질문 분야 " + str(len(ctx.cats))
             + "개를 분야마다 따로 정리한 목록. 분야별 브랜드, 질문, 연결, 퍼즐 페이지로 이어집니다.")
     return page(base=base, page_key="categories", puzzle_id="", title=title, desc=desc,
-                canonical_path="categories/", body=body)
+                canonical_path="categories/", body=body, og_image=og_page_url("categories"),
+                og_image_alt="분야별로 보기: 분야 " + str(len(ctx.cats)) + "개")
 
 
 def build_custom_page(ctx):
@@ -1589,7 +1680,8 @@ def build_custom_page(ctx):
     desc = ("주간 마케팅 회의 10분 전, 내 브랜드가 AI 답변에서 어떤 브랜드와 함께 묶이는지 확인하는 화면. 출발과 도착 브랜드를 골라 "
             "최단 경로 퍼즐을 바로 풀고, 이어지지 않으면 가장 가까운 허브 브랜드와 대안 경로를 안내합니다. 측정 주 " + WEEK_LABEL + " (" + WEEK_START + "), 출처 GenRank.com.")
     return page(base=base, page_key="custom", puzzle_id="", title=title, desc=desc,
-                canonical_path="custom/", body=body)
+                canonical_path="custom/", body=body, og_image=og_page_url("custom"),
+                og_image_alt="내 브랜드 경로 확인하기")
 
 
 def build_home(graph, puzzles, facts, meta, evidence, ctx):
@@ -1612,12 +1704,11 @@ def build_home(graph, puzzles, facts, meta, evidence, ctx):
         + tutorial_open_button_html() +
         '</div>\n'
         '</div>\n'
-        '<p class="intro-line" id="intro-line">' + site_text(PERSONA_LINE)
-        + ' 출발에 내 브랜드를, 도착에 비교할 브랜드를 넣으면 AI 6곳 답변에서 실제로 이어진 최단 경로를 3분 안에 한 판으로 따라가 볼 수 있습니다.</p>\n'
-        '<p class="intro-note" id="intro-note">지금 바로 아래 대표 퍼즐 ' + site_text(today["start_name"]) + ' → ' + site_text(today["end_name"])
-        + '(최단 ' + str(today["steps"]) + '칸)을 시작하거나, <strong>내 브랜드 경로 확인하기</strong>에서 내 브랜드를 출발로 넣어 보세요. '
-        '오늘의 퍼즐은 매일 00시에 바뀌고, 푼 퍼즐과 연속 도전 일수는 이 브라우저에만 저장됩니다.</p>\n'
+        '<p class="intro-line" id="intro-line">주간 마케팅 회의 10분 전, 브랜드 담당자가 AI 답변에서 내 브랜드가 어떤 경쟁 브랜드와 함께 묶이는지 3분 안에 확인하는 퍼즐입니다.</p>\n'
+        '<p class="intro-note" id="intro-note">출발에 내 브랜드를, 도착에 비교할 브랜드를 넣으면 최단 경로가 한 판으로 열립니다. '
+        '브랜드 담당자가 아니어도 오늘의 퍼즐과 랜덤 한 판을 바로 즐길 수 있고, 푼 퍼즐과 연속 도전 일수는 이 브라우저에만 저장됩니다.</p>\n'
         + static_game_html(today, graph, evidence) + '\n'
+        + surprise_section_html(facts, puzzles)
         + custom_path_section_html(graph, "", page_key="home")
         + flow_guide_html()
     )
@@ -1637,6 +1728,7 @@ def build_home(graph, puzzles, facts, meta, evidence, ctx):
     )
 
     body = (hero + conn_sec + plist_sec + categories_section_html(ctx, "") + brands_section_html(ctx, "")
+            + '<p class="home-design-link"><a href="design/index.html">이 사이트의 디자인 원칙과 데이터 근거 보기 →</a></p>\n'
             + '</main>\n')
     if TUTORIAL:
         body += tutorial_modal_html(TUTORIAL, "home")
@@ -1720,7 +1812,8 @@ def build_puzzle_page(graph, puzzles, facts, meta, pz, idx, evidence):
         "inLanguage": "ko",
     }
     return page(base=base, page_key="puzzles", puzzle_id=pz["id"], title=title, desc=desc,
-                canonical_path="puzzles/" + pz["id"] + "/", body=body, jsonld=jsonld)
+                canonical_path="puzzles/" + pz["id"] + "/", body=body, jsonld=jsonld,
+                og_image=og_puzzle_url(pz["id"]), og_image_alt=pz["start_name"] + " → " + pz["end_name"] + " 퍼즐 (최단 " + str(pz["steps"]) + "칸)")
 
 
 def build_puzzles_index(graph, puzzles, facts, meta):
@@ -1737,7 +1830,9 @@ def build_puzzles_index(graph, puzzles, facts, meta):
         '<h1 class="hero-title">이번 주 퍼즐 ' + str(len(plist)) + '개</h1>\n'
         '<p class="hero-sub">측정 주 ' + WEEK_LABEL + ' (' + WEEK_START + ') 데이터로 만든 퍼즐입니다. '
         '서로 다른 두 분야의 단어를 최단 ' + str(min(p["steps"] for p in plist)) + '~' + str(max(p["steps"] for p in plist))
-        + '칸으로 잇습니다. 날짜마다 하나씩 오늘의 퍼즐이 돌아가고, 목록에서 아무 퍼즐이나 골라도 됩니다.</p>\n'
+        + '칸으로 잇습니다. 날짜마다 하나씩 오늘의 퍼즐이 돌아가고, 목록에서 아무 퍼즐이나 골라도 됩니다. '
+        '푼 퍼즐은 카드에 <strong>완료</strong> 표시가 붙고, 푼 수와 연속 도전 일수는 홈 맨 위에 쌓입니다.</p>\n'
+        '<p class="puzzles-actions"><a class="btn btn-primary" id="random-puzzle-btn" href="p02/" data-action="random-puzzle">아무 퍼즐이나 한 판 뽑기</a></p>\n'
         '</section>\n'
         '<section class="section"><div class="puzzle-grid">' + cards + '</div></section>\n'
         '</main>\n'
@@ -1746,7 +1841,8 @@ def build_puzzles_index(graph, puzzles, facts, meta):
     desc = ("측정 주 " + WEEK_LABEL + " 데이터로 만든 AI 꼬리물기 퍼즐 " + str(len(plist)) + "개. 외식, 커피, 가전, 금융, 게임, 패션 등 "
             "서로 다른 분야를 최단 2~4칸으로 잇는 퍼즐 목록.")
     return page(base=base, page_key="puzzles", puzzle_id="", title=title, desc=desc,
-                canonical_path="puzzles/", body=body)
+                canonical_path="puzzles/", body=body, og_image=og_page_url("puzzles"),
+                og_image_alt="퍼즐 목록 " + str(len(plist)) + "개")
 
 
 def build_facts_page(graph, puzzles, facts, meta):
@@ -1771,7 +1867,8 @@ def build_facts_page(graph, puzzles, facts, meta):
     desc = ("AI 답변 공동 언급과 인용 출처로 만든 연결망에서 찾은 사실: 최단 경로를 가장 많이 잇는 다리 단어, 아이스크림에서 보험까지 3단계, "
             "분야를 넘는 연결 30쌍, AI 6곳의 합의율. 측정 주 " + WEEK_LABEL + ", 출처 GenRank.com.")
     return page(base=base, page_key="facts", puzzle_id="", title=title, desc=desc,
-                canonical_path="facts/", body=body)
+                canonical_path="facts/", body=body, og_image=og_page_url("facts"),
+                og_image_alt="그래프에서 찾은 사실 6개")
 
 
 def build_about_page(graph, puzzles, facts, meta):
@@ -1894,7 +1991,175 @@ def build_about_page(graph, puzzles, facts, meta):
     desc = ("AI 꼬리물기 규칙, 연결 그래프(A 같은 AI 답변 공동 언급, B 같은 출처 인용), 노이즈 필터, 사용한 GenRank API v2 경로와 "
             "측정 주 " + WEEK_LABEL + " 데이터 구조, 한계와 라이선스.")
     return page(base=base, page_key="about", puzzle_id="", title=title, desc=desc,
-                canonical_path="about/", body=body)
+                canonical_path="about/", body=body, og_image=og_page_url("about"),
+                og_image_alt="소개와 데이터 구조")
+
+
+def _contrast_ratio(c1, c2):
+    """WCAG 2.1 contrast ratio between two #RRGGBB colours (for the design page table)."""
+    def lum(h):
+        h = h.lstrip("#")
+        r, g, b = [int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
+        f = lambda c: c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+    l1, l2 = lum(c1), lum(c2)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return round((hi + 0.05) / (lo + 0.05), 1)
+
+
+def _meta_from_file(rel_path):
+    """Read the generated title / description / og:image of a page (for the design page samples)."""
+    p = os.path.join(DOCS, rel_path)
+    txt = open(p, encoding="utf-8").read()
+    t = re.search(r"<title>(.*?)</title>", txt, flags=re.S)
+    d = re.search(r'<meta name="description" content="(.*?)">', txt, flags=re.S)
+    o = re.search(r'<meta property="og:image" content="(.*?)">', txt, flags=re.S)
+    return {
+        "title": html.unescape(t.group(1)) if t else "",
+        "desc": html.unescape(d.group(1)) if d else "",
+        "og": html.unescape(o.group(1)) if o else "",
+    }
+
+
+def build_design_page(ctx):
+    """v10 /design/: design system, excluded AI patterns, screenshots, data use, per-page meta samples."""
+    from urllib.parse import unquote
+    base = "../"
+    c = ctx.meta["counts"]
+    ratio = _contrast_ratio
+
+    system_rows = [
+        ("바탕", "#FFFFFF", "순백. 색 띠, 그림자, 그라데이션을 쓰지 않습니다."),
+        ("보조면", "#F6F7F9 / 놀이판 #EEF6F5", "영역은 1px 테두리로 나눕니다."),
+        ("테두리", "1px solid #E5E7EB / 놀이판 1.5px #CFE3DF", "층을 그림자 대신 선으로 만듭니다."),
+        ("포인트 색", "#0F766E 한 가지", "선택과 도착에는 #F0FDFA 바탕과 #99F6E4 테두리를 씁니다."),
+        ("경고 색", "#B45309 / #FEF3C7", "남은 칸이 2칸 이하일 때만 나타납니다."),
+        ("글꼴", "Pretendard, 자간 -0.02em", "숫자는 tabular-nums로 자리를 고정합니다."),
+        ("글자 크기", "PC 제목 40px / 22px, 본문 16px. 모바일 퍼즐 제목 19px, 선택지 16px, 안내 12~14px", "모바일 390px 폭에서 한 줄에 들어가는 크기로 정했습니다."),
+        ("행간", "본문 1.6, 안내 1.55, 선택지 1.25", "긴 원문은 1.75로 더 넓힙니다."),
+        ("여백", "4, 8, 12, 16, 24, 32, 56px", "8px 눈금만 씁니다."),
+        ("모서리", "놀이판 16px, 선택지 12px, 버튼 10px, 배지 999px", ""),
+        ("터치 영역", "선택지 54px 이상, 주요 버튼 44px 이상", "모바일에서 손가락으로 누르는 요소 기준입니다."),
+        ("본문 대비", "#111827 on #FFFFFF " + str(ratio("#111827", "#FFFFFF")) + ":1", "WCAG AA 4.5:1 이상"),
+        ("보조 글자 대비", "#6B7280 on #FFFFFF " + str(ratio("#6B7280", "#FFFFFF")) + ":1", "WCAG AA 4.5:1 이상"),
+        ("포인트 대비", "#0F766E on #FFFFFF " + str(ratio("#0F766E", "#FFFFFF")) + ":1", "WCAG AA 4.5:1 이상"),
+        ("놀이판 글자 대비", "#5B6B68 on #FFFFFF " + str(ratio("#5B6B68", "#FFFFFF")) + ":1 / on #EEF6F5 " + str(ratio("#5B6B68", "#EEF6F5")) + ":1", "분야 태그와 최단 칸 같은 작은 글자"),
+    ]
+    system_html = "".join(
+        '<tr><th scope="row">' + esc(a) + '</th><td><code>' + esc(b) + '</code></td><td>' + esc(d) + '</td></tr>'
+        for a, b, d in system_rows)
+
+    excluded_rows = [
+        ("보라와 파랑 그라데이션", "단색 #0F766E", "데이터와 근거가 주인공이라 색이 시선을 가리지 않게"),
+        ("유리 효과(반투명 흐림)", "불투명한 흰 면과 1px 테두리", "글자가 배경에 섞이지 않게"),
+        ("그림자로 띄운 카드", "1px 테두리와 8px 간격", "층을 선으로만 구분"),
+        ("이모지 아이콘", "활자 라벨과 1px 선", "기기마다 다른 이모지로 기준선이 흔들리지 않게"),
+        ("아이콘 3열 카드 나열", "실제 경로, 질문 원문, AI 답변 발췌", "근거 없이 요약한 카드를 두지 않음"),
+        ("형용사 홍보 문구", "측정 주, 데이터 수, 원문 링크", "확인할 수 없는 표현을 쓰지 않음"),
+        ("가운데 점 구분", "빗금(/)과 줄바꿈", "화면 문구 전체에서 가운데 점 0개"),
+    ]
+    excluded_html = "".join(
+        '<tr><td>' + esc(a) + '</td><td><strong>' + esc(b) + '</strong></td><td>' + esc(d) + '</td></tr>'
+        for a, b, d in excluded_rows)
+
+    shots = [
+        ("mobile_home.png", "모바일 홈 390x844: 오늘의 퍼즐 바, 대표 퍼즐 첫 화면"),
+        ("mobile_surprise.png", "모바일 가장 의외의 연결: 경로, 질문 원문, AI 서비스, 인용 도메인"),
+        ("mobile_result_next_actions.png", "모바일 결과: 다음 할 일과 단계별 경로 비교"),
+        ("mobile_connections.png", "모바일 최단 연결 6가지"),
+        ("mobile_brand_page.png", "모바일 브랜드 페이지"),
+        ("mobile_custom_path.png", "모바일 내 브랜드 경로 확인하기"),
+    ]
+    dshots = [
+        ("desktop_home.png", "PC 홈 1280x800"),
+        ("desktop_surprise.png", "PC 가장 의외의 연결"),
+        ("desktop_result_next_actions.png", "PC 결과 다음 할 일"),
+        ("desktop_connections.png", "PC 최단 연결 6가지"),
+        ("desktop_brand_page.png", "PC 브랜드 페이지"),
+        ("desktop_custom_path.png", "PC 내 브랜드 경로 확인하기"),
+    ]
+    mob_html = "".join(
+        '<figure class="shot"><img src="' + base + 'screenshots/' + n + '" alt="' + esc(a)
+        + '" width="390" height="844" loading="lazy"><figcaption>' + esc(a) + '</figcaption></figure>' for n, a in shots)
+    desk_html = "".join(
+        '<figure class="shot shot-wide"><img src="' + base + 'screenshots/' + n + '" alt="' + esc(a)
+        + '" width="1280" height="800" loading="lazy"><figcaption>' + esc(a) + '</figcaption></figure>' for n, a in dshots)
+
+    # per-page meta samples: read the actual generated files so the table cannot drift
+    samples = []
+    for label, rel in ctx.design_samples:
+        mm = _meta_from_file(rel)
+        samples.append((label, rel.rsplit("index.html", 1)[0], mm))
+    sample_rows = "".join(
+        '<tr><td><a href="' + base + esc(unquote(rel)) + '">' + esc(label) + '</a></td>'
+        '<td>' + esc(mm["title"]) + '</td><td>' + esc(mm["desc"][:150]) + ('…' if len(mm["desc"]) > 150 else '') + '</td>'
+        '<td><code>' + esc(unquote(mm["og"]).split("/ai-chain-puzzle/")[-1]) + '</code></td></tr>'
+        for label, rel, mm in samples)
+
+    spot = next((x for x in ctx.facts.get("facts", []) if x.get("id") == "icecream-to-insurance"), None)
+    spot_names = " → ".join(n["name"] for n in spot["connection"]["nodes"]) if spot and spot.get("connection") else ""
+
+    body = (
+        '<main class="wrap main">\n'
+        '<nav class="crumbs" aria-label="위치"><a href="' + base + 'index.html">오늘의 퍼즐</a><span class="sep">/</span><span>디자인과 데이터 근거</span></nav>\n'
+        '<section class="hero">\n'
+        '<p class="eyebrow">디자인과 데이터 근거</p>\n'
+        '<h1 class="hero-title">이 화면을 어떻게 만들었는지</h1>\n'
+        '<p class="hero-sub">흰 바탕, 1px 테두리, 한 가지 포인트 색(#0F766E), Pretendard. 화면의 모든 수치와 문장은 '
+        + WEEK_LABEL + ' (' + WEEK_START + ') GenRank.com 스냅샷에서 계산한 값이고, 이 페이지에서 디자인 기준과 화면 캡처, '
+        '페이지마다 다른 메타 태그 표본, 검증 방법을 한 번에 확인할 수 있습니다.</p>\n'
+        '</section>\n'
+        '<section class="section prose" id="system">\n'
+        '<h2>디자인 시스템 한눈에 보기</h2>\n'
+        '<div class="table-wrap"><table class="design-table"><thead><tr><th>항목</th><th>값</th><th>기준</th></tr></thead><tbody>'
+        + system_html + '</tbody></table></div>\n'
+        '<h2>흔한 AI 디자인과 무엇이 다른가</h2>\n'
+        '<div class="table-wrap"><table class="design-table"><thead><tr><th>흔한 AI 디자인</th><th>이 사이트</th><th>이유</th></tr></thead><tbody>'
+        + excluded_html + '</tbody></table></div>\n'
+        '<h2>화면 캡처</h2>\n'
+        '<p>모바일 390x844와 PC 1280x800에서 검증 스크립트(Playwright)가 직접 찍은 화면입니다. '
+        '같은 캡처를 저장소 <code>docs/screenshots/</code>와 <a href="' + GITHUB_URL + '" rel="noopener">README</a> 맨 위에도 두었습니다.</p>\n'
+        '<h3 class="shot-h3">모바일 390x844</h3>\n'
+        '<div class="shot-grid">' + mob_html + '</div>\n'
+        '<h3 class="shot-h3">PC 1280x800</h3>\n'
+        '<div class="shot-grid shot-grid-wide">' + desk_html + '</div>\n'
+        '<h2>데이터의 새 쓰임</h2>\n'
+        '<ul>'
+        '<li><strong>이번 주 가장 의외의 연결</strong>: 홈 상단 <a href="' + base + 'index.html#surprise">가장 의외의 연결</a>에 '
+        + site_text(spot_names) + ' 경로를 펼칩니다. 칸마다 질문 원문, 답한 AI 서비스 이름, 답변 원문 발췌, 같은 출처 도메인('
+        'kcsi.kmac.co.kr)과 GenRank.com 링크를 함께 둡니다. 45개 분야 990쌍 중 4단계 안에 이어지는 쌍은 30쌍뿐이라는 '
+        '사실과 나란히 보여 줘서 왜 의외인지 수치로 확인할 수 있습니다.</li>'
+        '<li><strong>최단 연결 6가지</strong>: <a href="' + base + 'facts/index.html">사실 페이지</a>에 실제 경로, AI 답변 발췌, '
+        '같은 출처 비교, 측정 주를 정적으로 담았습니다.</li>'
+        '<li><strong>브랜드 ' + num(len(ctx.nodes)) + '개와 분야 ' + str(len(ctx.cats)) + '개 페이지</strong>: 이름마다 따로 열리는 정적 페이지에 '
+        'AI 답변 이웃, 질문 원문, 같은 분야 브랜드, 퍼즐로 가는 링크를 두고, 페이지마다 고유한 제목, 설명, og:image, canonical, JSON-LD를 넣습니다.</li>'
+        '<li><strong>검색 노출</strong>: 아래 표본처럼 브랜드와 분야 페이지마다 제목, 설명, 공유 그림이 모두 다릅니다. '
+        '공유 그림 ' + num(len(ctx.nodes) + len(ctx.cats) + len(ctx.puzzles["puzzles"]) + 7) + '장을 빌더가 1200x630 PNG로 직접 그립니다.</li>'
+        '</ul>\n'
+        '<h2>페이지마다 다른 메타 태그 (표본)</h2>\n'
+        '<div class="table-wrap"><table class="design-table meta-table"><thead><tr><th>페이지</th><th>title</th><th>description</th><th>og:image</th></tr></thead><tbody>'
+        + sample_rows + '</tbody></table></div>\n'
+        '<h2>검증</h2>\n'
+        '<pre class="cmd"><code>python3 scripts/verify_site.py http://127.0.0.1:8765/ downloads/ai_chain_puzzle_v10/verify_local\n'
+        'python3 scripts/verify_site.py https://yjspheal.github.io/ai-chain-puzzle/ downloads/ai_chain_puzzle_v10/verify_live</code></pre>\n'
+        '<ul>'
+        '<li>브랜드 ' + num(len(ctx.nodes)) + '개, 분야 ' + str(len(ctx.cats)) + '개 페이지 전부의 title, description, og:title, og:description, og:image, canonical, JSON-LD가 채워져 있는지와 og:image가 페이지마다 겹치지 않는지 확인합니다.</li>'
+        '<li>모바일 390x844와 PC 1280x800에서 가로 넘침 0건, 첫 화면 선택지 8개 모두 보임, 콘솔 오류 0건.</li>'
+        '<li>화면 문구와 생성 파일에 가운데 점 0개, 사업 분류를 단정하는 표현 0개, GenRank API 키 노출 0건.</li>'
+        '</ul>\n'
+        '<h2>저장소</h2>\n'
+        '<p>정적 페이지와 공유 그림은 <code>scripts/build_site.py</code>가 <code>data/*.json</code>에서 모두 만듭니다. '
+        '코드와 이번 주 스냅샷은 <a href="' + GITHUB_URL + '" rel="noopener">GitHub 저장소</a>에 있고, '
+        '데이터 규칙과 GenRank API v2 호출 경로는 <a href="' + base + 'about/index.html">소개 페이지</a>에 정리했습니다.</p>\n'
+        '</section>\n'
+        '</main>\n'
+    )
+    title = "디자인과 데이터 근거: 디자인 시스템, 화면 캡처, 페이지별 메타 태그 / AI 꼬리물기"
+    desc = ("흰 바탕과 1px 테두리, 포인트 색 #0F766E, Pretendard 글꼴, 여백과 대비 기준, 흔한 AI 디자인 배제 내역, "
+            "모바일 390x844와 PC 1280x800 화면 캡처, 브랜드와 분야 페이지의 고유 title/description/og:image 표본을 한 페이지에 정리했습니다.")
+    return page(base=base, page_key="design", puzzle_id="", title=title, desc=desc,
+                canonical_path="design/", body=body, og_image=og_page_url("design"),
+                og_image_alt="디자인과 데이터 근거")
 
 
 def build_404():
@@ -2013,6 +2278,137 @@ def make_og(graph, puzzles, out_path):
 
 
 # ---------------------------------------------------------------------------
+# v10: per-page share images (1200x630 PNG, flat palette, quantized to keep size small)
+# ---------------------------------------------------------------------------
+_OG_FONT_CACHE = {}
+
+
+def _og_font(weight, size):
+    key = (weight, size)
+    if key not in _OG_FONT_CACHE:
+        from PIL import ImageFont
+        _OG_FONT_CACHE[key] = ImageFont.truetype(find_font(weight), size)
+    return _OG_FONT_CACHE[key]
+
+
+def _og_text_w(d, text, font):
+    bb = d.textbbox((0, 0), text, font=font)
+    return bb[2] - bb[0]
+
+
+def _og_fit_lines(d, text, sizes, max_w=1080, weight="Bold", max_lines=2):
+    """Pick the largest font size that fits in one line, or split into two lines at a word/char boundary."""
+    text = str(text or "").strip()
+    for sz in sizes:
+        f = _og_font(weight, sz)
+        if _og_text_w(d, text, f) <= max_w:
+            return [text], f
+    sz = sizes[-1]
+    f = _og_font(weight, sz)
+    if max_lines >= 2 and len(text) > 2:
+        words = text.split(" ")
+        cands = []
+        for i in range(1, len(words)):
+            cands.append((" ".join(words[:i]), " ".join(words[i:])))
+        if not cands:
+            mid = len(text) // 2
+            cands = [(text[:mid], text[mid:])]
+        for l1, l2 in cands:
+            if _og_text_w(d, l1, f) <= max_w and _og_text_w(d, l2, f) <= max_w:
+                return [l1, l2], f
+        while sz > 26:
+            sz -= 4
+            f = _og_font(weight, sz)
+            mid = len(text) // 2
+            l1, l2 = text[:mid].strip(), text[mid:].strip()
+            if _og_text_w(d, l1, f) <= max_w and _og_text_w(d, l2, f) <= max_w:
+                return [l1, l2], f
+    return [text], f
+
+
+def _og_canvas(kicker_right):
+    from PIL import Image, ImageDraw
+    W, H = 1200, 630
+    img = Image.new("RGB", (W, H), "#FFFFFF")
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([60, 48, 92, 80], radius=8, fill="#0F766E")
+    d.rectangle([69, 62, 83, 66], fill="#FFFFFF")
+    d.text((104, 64), "AI 꼬리물기", font=_og_font("Bold", 28), fill="#111827", anchor="lm")
+    d.text((1140, 64), kicker_right, font=_og_font("Regular", 22), fill="#6B7280", anchor="rm")
+    d.line([60, 540, 1140, 540], fill="#E5E7EB", width=2)
+    d.text((60, 582), "GenRank.com " + WEEK_LABEL + " (" + WEEK_START + ") 기준", font=_og_font("Regular", 22), fill="#6B7280", anchor="lm")
+    d.text((1140, 582), "yjspheal.github.io/ai-chain-puzzle", font=_og_font("Regular", 22), fill="#0F766E", anchor="rm")
+    return img, d
+
+
+def _og_save(img, out_path):
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    q = img.quantize(colors=24, method=0)  # 24-color palette keeps the flat design at about 9 KB
+    q.save(out_path, "PNG", optimize=True)
+
+
+def make_og_page(kicker, title, sub, out_path):
+    """Share image for one page: small kicker (top right), large title, one or two sub lines, footer source."""
+    img, d = _og_canvas(kicker)
+    lines, f = _og_fit_lines(d, title, [76, 66, 58, 52, 46, 40, 36], 1080, "Bold", 2)
+    y = 150 if len(lines) == 1 else 128
+    for ln in lines:
+        d.text((60, y), ln, font=f, fill="#111827")
+        y += int(f.size * 1.22)
+    sub_lines, sf = _og_fit_lines(d, sub, [30, 27, 24], 1080, "Regular", 2)
+    sy = max(y + 18, 340)
+    for ln in sub_lines:
+        d.text((60, sy), ln, font=sf, fill="#374151")
+        sy += int(sf.size * 1.4)
+    _og_save(img, out_path)
+    return out_path
+
+
+def generate_page_og_images(ctx):
+    """Create og/brand/{slug}.png (2,681), og/category/{key}.png (45), og/puzzle/{pXX}.png (18), og/page/{name}.png."""
+    og_root = os.path.join(DOCS, "og")
+    counts = {"brand": 0, "category": 0, "puzzle": 0, "page": 0}
+    for idx, nd in enumerate(ctx.nodes):
+        name, _slab, cat, _cats, mentions, rk = nd
+        slug = node_slug(nd)
+        cat_name = ctx.cats[cat][1]
+        rank_txt = (str(rk) + "위") if rk is not None else "20위 밖"
+        sub = (cat_name + " 분야 순위 " + rank_txt + " / AI 답변 " + str(mentions) + "개에 이름 / 이어진 이웃 "
+               + str(ctx.deg[idx]) + "개")
+        make_og_page("브랜드 페이지", name, sub, os.path.join(og_root, "brand", slug + ".png"))
+        counts["brand"] += 1
+    for cidx, c in enumerate(ctx.cats):
+        key, name = c[0], c[1]
+        nb = len(ctx.by_cat.get(cidx, []))
+        nq = len(ctx.questions_by_cat.get(cidx, []))
+        npz = len(ctx.puzzles_by_cat.get(cidx, []))
+        make_og_page("분야 페이지", name,
+                     "브랜드 " + str(nb) + "개 / 질문 " + str(nq) + "개 / 퍼즐 " + str(npz) + "개",
+                     os.path.join(og_root, "category", key + ".png"))
+        counts["category"] += 1
+    for pz in ctx.puzzles["puzzles"]:
+        cats = ctx.cats
+        sub = ("최단 " + str(pz["steps"]) + "칸 / " + cats[pz["start_cat"]][1] + " → " + cats[pz["end_cat"]][1])
+        make_og_page("퍼즐 " + pz["id"], pz["start_name"] + " → " + pz["end_name"], sub,
+                     os.path.join(og_root, "puzzle", pz["id"] + ".png"))
+        counts["puzzle"] += 1
+    cc = ctx.meta["counts"]
+    pages = [
+        ("puzzles", "퍼즐 목록", "이번 주 퍼즐 " + str(len(ctx.puzzles["puzzles"])) + "개, 최단 2~4칸"),
+        ("facts", "그래프에서 찾은 사실", str(ctx.facts["count"]) + "가지 최단 연결과 근거"),
+        ("about", "소개와 데이터 구조", "연결 규칙, 노이즈 필터, GenRank API v2 경로"),
+        ("custom", "내 브랜드 경로 확인하기", "두 브랜드를 골라 최단 경로를 한 판으로"),
+        ("brands", "브랜드별로 보기", "브랜드 " + num(cc["nodes"]) + "개를 분야별로"),
+        ("categories", "분야별로 보기", "분야 " + str(cc["categories"]) + "개"),
+        ("design", "디자인과 데이터 근거", "디자인 시스템, 화면 캡처, 페이지별 메타 태그"),
+    ]
+    for name, title, sub in pages:
+        make_og_page("AI 꼬리물기", title, sub, os.path.join(og_root, "page", name + ".png"))
+        counts["page"] += 1
+    return counts
+
+
+# ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
 def main():
@@ -2104,13 +2500,31 @@ def main():
         category_urls.append(rel)
     write("404.html", build_404())
 
+    # v10: design page (reads the generated page meta samples) + per-page share images
+    def _slug_of(nm):
+        return node_slug(ctx.nodes[ctx.by_name[nm]]) if nm in ctx.by_name else None
+    design_samples = []
+    for nm in ("하나은행", "Häagen-Dazs", "ChatGPT"):
+        sl = _slug_of(nm)
+        if sl:
+            design_samples.append(("브랜드 " + nm, "brand/" + sl + "/index.html"))
+    for ck in ("services-financial-banks", "products-food-snacks", "products-home-furniture"):
+        cc0 = next((c for c in ctx.cats if c[0] == ck), None)
+        if cc0:
+            design_samples.append(("분야 " + cc0[1], "category/" + ck + "/index.html"))
+    design_samples.append(("퍼즐 p02 Häagen-Dazs → 삼성화재", "puzzles/p02/index.html"))
+    ctx.design_samples = [x for x in design_samples if os.path.isfile(os.path.join(DOCS, x[1]))]
+    write("design/index.html", build_design_page(ctx))
+    og_counts = generate_page_og_images(ctx)
+    print("v10 og images:", og_counts)
+
     # robots & sitemap
     write("robots.txt", "User-agent: *\nAllow: /\n\nSitemap: " + SITE_URL + "sitemap.xml\n")
-    base_urls = [""] + ["puzzles/"] + ["puzzles/" + pz["id"] + "/" for pz in puzzles["puzzles"]] + ["facts/", "about/", "custom/", "brands/", "categories/"]
+    base_urls = [""] + ["puzzles/"] + ["puzzles/" + pz["id"] + "/" for pz in puzzles["puzzles"]] + ["facts/", "about/", "custom/", "brands/", "categories/", "design/"]
     sm = ['<?xml version="1.0" encoding="UTF-8"?>',
           '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     for u in base_urls:
-        pr = "1.0" if u == "" else ("0.7" if u in ("custom/", "brands/", "categories/") else "0.8")
+        pr = "1.0" if u == "" else ("0.7" if u in ("custom/", "brands/", "categories/", "design/") else "0.8")
         sm.append("  <url><loc>" + SITE_URL + u + "</loc><lastmod>" + BUILD_DATE + "</lastmod><changefreq>weekly</changefreq><priority>" + pr + "</priority></url>")
     for u in category_urls:
         sm.append("  <url><loc>" + SITE_URL + u + "</loc><lastmod>" + BUILD_DATE + "</lastmod><changefreq>weekly</changefreq><priority>0.7</priority></url>")
